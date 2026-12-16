@@ -36,7 +36,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GEMINI_API_KEY", "CDE_GEMINI_API_KEY"),
     )
     gemini_model: str = Field(
-        default=DAKINI_GEMINI_MODEL or "gemini-2.0-flash",
+        default=DAKINI_GEMINI_MODEL or "gemini-3.8-flash",
         validation_alias=AliasChoices("GEMINI_MODEL", "CDE_GEMINI_MODEL"),
     )
     anthropic_api_key: str | None = Field(

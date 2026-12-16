@@ -109,7 +109,17 @@ def get_cde_engine() -> CDEEngine:
     return app.state.cde_engine
 
 
-def trigger_cde_for_top_leads(leads: list[dict], top_n: int, city: str = "", category: str = "") -> list[dict]:
+def trigger_cde_for_top_leads(
+    leads: list[dict],
+    top_n: int,
+    city: str = "",
+    category: str = "",
+    campaign_id: str = "",
+    icp_id: str = "",
+    icp_profile: dict | None = None,
+    tenant_id: str = "default",
+    async_mode: bool = False,
+) -> list[dict]:
     """Run Customer Discovery Engine multi-agent pipeline on top-N scraped leads with websites."""
     if top_n <= 0 or not leads:
         return []
@@ -137,8 +147,24 @@ def trigger_cde_for_top_leads(leads: list[dict], top_n: int, city: str = "", cat
                 company_id=cid,
                 city=city or lead.get("city", ""),
                 industry=category or lead.get("sector", ""),
+                campaign_id=campaign_id,
+                icp_id=icp_id,
+                icp_profile=icp_profile,
+                tenant_id=tenant_id,
+                async_mode=async_mode,
             )
-            triggered.append(_cde_run_summary(wf))
+            summary = _cde_run_summary(wf)
+            triggered.append(summary)
+            if not async_mode:
+                lead.update({
+                    "company_id": cid or lead.get("company_id", ""),
+                    "cde_run_id": wf.run_id,
+                    "bda_status": wf.status,
+                    "cde_score": summary.get("reported_score"),
+                    "cde_tier": summary.get("reported_tier") or "",
+                    "unified_priority_score": wf.unified_priority_score,
+                    "priority_band": wf.priority_band or "",
+                })
         except Exception as exc:
             triggered.append({"company": cname, "website": website, "status": "FAILED", "error": str(exc)})
     return triggered
@@ -198,8 +224,14 @@ def get_industries():
 def scrape(request: ScrapeRequest):
     """Primary web discovery endpoint maintaining backward-compatible response contract."""
     try:
-        from app.services.persistence import reset_city_scrape_state
-        reset_city_scrape_state(request.city)
+        from app.services.persistence import reset_city_scrape_state, save_campaign_icp
+        reset_city_scrape_state(request.city, clear_companies=False)
+        eff_icp_id = (getattr(request, "icp_id", "") or "").strip()
+        eff_icp_profile = getattr(request, "icp_profile", None)
+        eff_tenant = (getattr(request, "tenant_id", "default") or "default").strip()
+        if eff_icp_profile:
+            saved_icp = save_campaign_icp({**eff_icp_profile, "tenant_id": eff_tenant})
+            eff_icp_id = saved_icp.get("icp_id", eff_icp_id)
         use_multi = bool(request.multi_locality or (request.limit > 100 and not request.locality))
         result = run_pipeline(
             city=request.city,
@@ -219,6 +251,11 @@ def scrape(request: ScrapeRequest):
                 top_n=request.run_cde_top_n,
                 city=request.city,
                 category=request.category,
+                campaign_id=result.get("run_id", ""),
+                icp_id=eff_icp_id,
+                icp_profile=eff_icp_profile,
+                tenant_id=eff_tenant,
+                async_mode=bool(getattr(request, "run_cde_async", False)),
             )
         return result
     except (asyncio.CancelledError, KeyboardInterrupt):
@@ -504,9 +541,11 @@ def get_database_counts(city: str = ""):
 @app.get("/api/data/qualified-companies")
 def get_database_qualified(
     city: str = "",
+    campaign_id: str = "",
+    tenant_id: str = "",
     limit: int = Query(default=1000, ge=1, le=5000),
 ):
-    """Retrieve qualified leads from SQLite, optionally filtered by desired location."""
+    """Retrieve qualified leads from SQLite, optionally filtered by city, campaign, or tenant."""
     int_limit = getattr(limit, "default", limit)
     try:
         int_limit = int(int_limit)
@@ -518,17 +557,36 @@ def get_database_qualified(
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
     try:
-        clean_city = city.strip()
-        if clean_city:
-            rows = conn.execute(
-                "SELECT * FROM companies WHERE LOWER(city) = LOWER(?) ORDER BY (phone != '') DESC, updated_at DESC LIMIT ?",
-                (clean_city, int_limit),
-            ).fetchall()
+        clean_city = city.strip() if isinstance(city, str) else ""
+        clean_camp = campaign_id.strip() if isinstance(campaign_id, str) else ""
+        clean_tenant = tenant_id.strip() if isinstance(tenant_id, str) else ""
+
+        if clean_camp:
+            query = (
+                "SELECT c.* FROM companies c "
+                "INNER JOIN campaign_companies cc ON c.company_id = cc.company_id "
+                "WHERE cc.campaign_id = ?"
+            )
+            params: list[Any] = [clean_camp]
+            alias = "c."
         else:
-            rows = conn.execute(
-                "SELECT * FROM companies ORDER BY updated_at DESC LIMIT ?",
-                (int_limit,),
-            ).fetchall()
+            query = "SELECT * FROM companies WHERE 1=1"
+            params = []
+            alias = ""
+
+        if clean_city:
+            query += f" AND LOWER({alias}city) = LOWER(?)"
+            params.append(clean_city)
+        if clean_tenant:
+            query += f" AND COALESCE({alias}tenant_id, 'default') = ?"
+            params.append(clean_tenant)
+
+        query += (
+            f" ORDER BY COALESCE({alias}unified_priority_score, 0) DESC, "
+            f"{alias}lead_quality_score DESC, ({alias}phone != '') DESC, {alias}updated_at DESC LIMIT ?"
+        )
+        params.append(int_limit)
+        rows = conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -790,7 +848,7 @@ def stream_batch_to_webhook(request: WebhookStreamBatchRequest):
 def start_multi_locality_campaign(request: CampaignStartRequest):
     """Launch an autonomous multi-locality deep campaign across all city commercial clusters."""
     from app.services.persistence import reset_city_scrape_state
-    reset_city_scrape_state(request.city)
+    reset_city_scrape_state(request.city, clear_companies=False)
     started = AUTONOMOUS_ENGINE.start_campaign(
         city=request.city,
         category=request.category,
@@ -799,6 +857,10 @@ def start_multi_locality_campaign(request: CampaignStartRequest):
         state=request.state,
         country=request.country,
         run_cde_top_n=request.run_cde_top_n,
+        run_cde_async=getattr(request, "run_cde_async", False),
+        icp_id=getattr(request, "icp_id", ""),
+        icp_profile=getattr(request, "icp_profile", None),
+        tenant_id=getattr(request, "tenant_id", "default"),
     )
     if not started:
         raise HTTPException(

@@ -52,6 +52,9 @@ export const api = {
     city?: string;
     industry?: string;
     research_provider?: string;
+    icp_profile?: Record<string, unknown>;
+    async_mode?: boolean;
+    force_refresh?: boolean;
   }) =>
     request<RunSummary>("/runs", {
       method: "POST",

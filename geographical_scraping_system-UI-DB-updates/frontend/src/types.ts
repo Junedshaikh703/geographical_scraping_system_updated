@@ -47,6 +47,11 @@ export interface RunSummary {
   city?: string;
   industry?: string;
   research_provider?: string;
+  campaign_id?: string;
+  icp_id?: string;
+  unified_priority_score?: number | null;
+  priority_band?: string;
+  deduplicated?: boolean;
   instruction: string;
   status: RunStatus;
   current_stage: string | null;
@@ -82,6 +87,8 @@ export interface DakiniCompany {
   bda_status?: string;
   cde_score?: number;
   cde_tier?: string;
+  unified_priority_score?: number;
+  priority_band?: string;
 }
 
 export interface EvidenceRef {
@@ -171,6 +178,7 @@ export interface CriterionScore {
   name: string;
   weight: number;
   score: number;
+  status?: "MET" | "PARTIAL" | "UNMET" | "UNKNOWN";
   rationale: string;
   basis_claim_ids: string[];
 }
@@ -279,6 +287,10 @@ export interface WorkflowDetail {
   city?: string;
   industry?: string;
   research_provider?: string;
+  campaign_id?: string;
+  icp_id?: string;
+  unified_priority_score?: number | null;
+  priority_band?: string;
   instruction: string;
   status: RunStatus;
   current_stage: string | null;

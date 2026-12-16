@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from app.config import get_industry_config
 
-from ..icp import GENERAL_ICP_CAPABILITIES, GENERAL_RULES, is_sarvam_target
+from ..icp import GENERAL_ICP_CAPABILITIES, GENERAL_RULES, is_sarvam_target, resolve_icp_profile
 from ..schemas import Claim, DiscoveryOutput, Issue, Opportunity
 from .base import AgentContext, ReviewAgent, WorkingAgent, verify_claims
 from .extract import (
@@ -108,12 +108,19 @@ class DiscoveryAgent(WorkingAgent):
         pool = build_pool(official_store, topics=GENERAL_TOPICS, ensure_nonempty=True)
         claims = select(pool, official_store, ctx.settings.max_claims_per_topic, topics=GENERAL_TOPICS)
 
-        # Derive industry & business model from official text + Dakini context
+        # Derive industry & business model from official text + Dakini/Campaign context
+        profile, dyn_rules, _ = resolve_icp_profile(
+            company=ctx.company,
+            website=ctx.website,
+            industry=ctx.industry,
+            city=ctx.city,
+            icp_override=ctx.icp_profile or None,
+        )
         all_official_text = " ".join(d.text for d in official)
-        ind_cfg = get_industry_config(ctx.industry or "Digital Marketing")
+        ind_cfg = get_industry_config(profile.industry_category or ctx.industry or "Digital Marketing")
         matched_keywords = [kw for kw in ind_cfg.get("keywords", []) if re.search(rf"\b{re.escape(kw)}\b", all_official_text, re.I)]
-        if ctx.industry:
-            industry = ctx.industry
+        if ctx.industry or profile.industry_category:
+            industry = ctx.industry or profile.industry_category
         elif matched_keywords:
             industry = f"B2B Services ({', '.join(matched_keywords[:3])})"
         elif official:
@@ -131,7 +138,9 @@ class DiscoveryAgent(WorkingAgent):
 
         # Extract offerings/products verbatim from official text so every item passes UNSUPPORTED_PRODUCT
         candidate_terms = list(dict.fromkeys(
-            list(ind_cfg.get("subcategories", []))
+            list(profile.target_offerings or [])
+            + list(profile.required_signals or [])
+            + list(ind_cfg.get("subcategories", []))
             + list(ind_cfg.get("service_terms", []))
             + GENERAL_OFFERING_CANDIDATES
         ))
@@ -155,7 +164,7 @@ class DiscoveryAgent(WorkingAgent):
                     if len(products) >= 3:
                         break
 
-        fired = run_rules(pool, ("opportunity",), rules=GENERAL_RULES)
+        fired = run_rules(pool, ("opportunity",), rules=dyn_rules)
         opps = [to_opportunity(r, b) for r, b in fired]
         have = {c.id for c in claims}
         for _, basis in fired:

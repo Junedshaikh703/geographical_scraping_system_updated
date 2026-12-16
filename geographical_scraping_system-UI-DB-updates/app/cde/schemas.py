@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 def _utcnow() -> datetime:
@@ -114,8 +114,21 @@ class CriterionScore(BaseModel):
     name: str
     weight: float
     score: float = Field(ge=0, le=5)
+    status: Literal["MET", "PARTIAL", "UNMET", "UNKNOWN"] = "UNKNOWN"
     rationale: str
     basis_claim_ids: list[str]
+
+
+class ICPProfile(BaseModel):
+    icp_id: str = "dakini_b2b_v1"
+    icp_name: str = "Dakini B2B Growth & Partner ICP v1 (hypothetical, configurable)"
+    description: str = ""
+    industry_category: str = ""
+    target_cities: list[str] = Field(default_factory=list)
+    target_offerings: list[str] = Field(default_factory=list)
+    required_signals: list[str] = Field(default_factory=list)
+    exclusion_signals: list[str] = Field(default_factory=list)
+    criteria_weights: dict[str, int] = Field(default_factory=dict)
 
 
 class QualificationOutput(BaseModel):
@@ -240,6 +253,11 @@ class WorkflowState(BaseModel):
     city: str = ""
     industry: str = ""
     research_provider: str = ""
+    campaign_id: str = ""
+    icp_id: str = ""
+    icp_hash: str = ""
+    icp_profile: dict[str, Any] = Field(default_factory=dict)
+    tenant_id: str = "default"
     status: Literal[
         "RUNNING", "AWAITING_BDA", "APPROVED_BY_BDA", "REJECTED_BY_BDA", "NEEDS_HUMAN_REVIEW", "FAILED"
     ] = "RUNNING"
@@ -252,5 +270,12 @@ class WorkflowState(BaseModel):
     bda_cycles: int = 0
     open_issues: list[Issue] = Field(default_factory=list)
     executed_actions: list[dict[str, Any]] = Field(default_factory=list)
+    llm_calls: int = 0
+    llm_input_tokens: int = 0
+    llm_output_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    unified_priority_score: float | None = None
+    priority_band: str = ""
     created_at: datetime = Field(default_factory=_utcnow)
     route: str = "start"
+    _deduplicated: bool = PrivateAttr(default=False)

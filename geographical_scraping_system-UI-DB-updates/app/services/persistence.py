@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -76,6 +77,10 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                     "ALTER TABLE companies ADD COLUMN bda_status TEXT DEFAULT '';",
                     "ALTER TABLE companies ADD COLUMN cde_score REAL DEFAULT 0.0;",
                     "ALTER TABLE companies ADD COLUMN cde_tier TEXT DEFAULT '';",
+                    "ALTER TABLE companies ADD COLUMN unified_priority_score REAL DEFAULT 0.0;",
+                    "ALTER TABLE companies ADD COLUMN priority_band TEXT DEFAULT 'UNRESEARCHED';",
+                    "ALTER TABLE companies ADD COLUMN priority_reason TEXT DEFAULT '';",
+                    "ALTER TABLE companies ADD COLUMN tenant_id TEXT DEFAULT 'default';",
                 ):
                     try:
                         conn.execute(col_ddl)
@@ -242,6 +247,20 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_runs_company_id ON cde_runs(company_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_runs_status ON cde_runs(status);")
 
+                for col_ddl in (
+                    "ALTER TABLE cde_runs ADD COLUMN campaign_id TEXT DEFAULT '';",
+                    "ALTER TABLE cde_runs ADD COLUMN icp_id TEXT DEFAULT '';",
+                    "ALTER TABLE cde_runs ADD COLUMN icp_hash TEXT DEFAULT '';",
+                    "ALTER TABLE cde_runs ADD COLUMN tenant_id TEXT DEFAULT 'default';",
+                    "ALTER TABLE cde_runs ADD COLUMN llm_tokens_in INTEGER DEFAULT 0;",
+                    "ALTER TABLE cde_runs ADD COLUMN llm_tokens_out INTEGER DEFAULT 0;",
+                    "ALTER TABLE cde_runs ADD COLUMN estimated_cost_usd REAL DEFAULT 0.0;",
+                ):
+                    try:
+                        conn.execute(col_ddl)
+                    except sqlite3.OperationalError:
+                        pass
+
                 # 11. cde_events (Customer Discovery Engine audit event trace)
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS cde_events (
@@ -255,6 +274,48 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                     );
                 """)
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_events_run_id ON cde_events(run_id);")
+
+                # 12. campaign_icps (Campaign-specific Ideal Customer Profiles)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS campaign_icps (
+                        icp_id TEXT PRIMARY KEY,
+                        campaign_id TEXT DEFAULT '',
+                        icp_name TEXT NOT NULL,
+                        description TEXT DEFAULT '',
+                        industry_category TEXT DEFAULT '',
+                        target_cities TEXT DEFAULT '[]',
+                        target_localities TEXT DEFAULT '[]',
+                        target_offerings TEXT DEFAULT '[]',
+                        required_signals TEXT DEFAULT '[]',
+                        exclusion_signals TEXT DEFAULT '[]',
+                        criteria_weights TEXT DEFAULT '{}',
+                        tenant_id TEXT DEFAULT 'default',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_campaign_icps_campaign ON campaign_icps(campaign_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_campaign_icps_tenant ON campaign_icps(tenant_id);")
+
+                # 13. campaign_companies (Many-to-many linkage between campaigns and canonical companies)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS campaign_companies (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        campaign_id TEXT NOT NULL,
+                        company_id TEXT NOT NULL,
+                        run_id TEXT DEFAULT '',
+                        city TEXT DEFAULT '',
+                        locality_matched TEXT DEFAULT '',
+                        industry_category TEXT DEFAULT '',
+                        icp_id TEXT DEFAULT '',
+                        tenant_id TEXT DEFAULT 'default',
+                        discovered_at TEXT NOT NULL,
+                        UNIQUE(campaign_id, company_id)
+                    );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_campaign ON campaign_companies(campaign_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_company ON campaign_companies(company_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_tenant ON campaign_companies(tenant_id);")
         finally:
             conn.close()
 
@@ -698,9 +759,12 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
         finally:
             conn.close()
 
+    from app.cde.prioritization import compute_unified_priority
+
     rows = []
     ev_rows = []
     seen_cids: set[str] = set()
+    seen_ev_keys: set[tuple[str, str, str, str]] = set()
     for company_data in companies_list:
         domain = company_data.get("website", "").lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
         ph = (company_data.get("phone") or "").strip()
@@ -717,12 +781,23 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
                     existing_by_domain[domain] = company_id
                 if ph:
                     existing_by_phone[ph] = company_id
+        company_data["company_id"] = company_id
 
         if company_id in seen_cids:
             continue
         seen_cids.add(company_id)
 
         services_json = json.dumps(company_data.get("services") or []) if isinstance(company_data.get("services"), list) else str(company_data.get("services") or "[]")
+        lq_score = company_data.get("lead_quality_score", 0)
+        lq_reason = company_data.get("score_reason", "")
+        prio = compute_unified_priority(
+            scraper_score=lq_score,
+            lead_quality_reason=lq_reason,
+        )
+        company_data.setdefault("unified_priority_score", prio["unified_priority_score"])
+        company_data.setdefault("priority_band", prio["priority_band"])
+        company_data.setdefault("priority_reason", prio["priority_reason"])
+        tenant_id = (company_data.get("tenant_id") or "default").strip() or "default"
 
         rows.append((
             company_id,
@@ -743,8 +818,12 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
             services_json,
             company_data.get("location_type", "unverified"),
             company_data.get("verification_status", "unverified"),
-            company_data.get("lead_quality_score", 0),
-            company_data.get("score_reason", ""),
+            lq_score,
+            lq_reason,
+            prio["unified_priority_score"],
+            prio["priority_band"],
+            prio["priority_reason"],
+            tenant_id,
             now,
             now,
             now,
@@ -753,12 +832,21 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
         evidence_items = company_data.get("evidence_items") or []
         source_url = company_data.get("website") or company_data.get("source_url") or ""
         for ev in evidence_items:
+            ev_key = (
+                company_id,
+                str(ev.get("field_name", "general")),
+                str(ev.get("field_value", "")),
+                str(ev.get("evidence_excerpt", "")),
+            )
+            if ev_key in seen_ev_keys:
+                continue
+            seen_ev_keys.add(ev_key)
             ev_rows.append((
                 company_id,
-                ev.get("field_name", "general"),
-                ev.get("field_value", ""),
+                ev_key[1],
+                ev_key[2],
                 ev.get("source_url") or source_url,
-                ev.get("evidence_excerpt", ""),
+                ev_key[3],
                 now,
                 ev.get("verification_status", "verified"),
             ))
@@ -770,8 +858,9 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
             contact_person, contact_role, company_size, company_age,
             services, location_type, verification_status,
             lead_quality_score, score_reason,
+            unified_priority_score, priority_band, priority_reason, tenant_id,
             created_at, updated_at, last_verified_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(company_id) DO UPDATE SET
             company_name = COALESCE(NULLIF(excluded.company_name, ''), companies.company_name),
             industry_subcategory = COALESCE(NULLIF(excluded.industry_subcategory, ''), companies.industry_subcategory),
@@ -790,6 +879,19 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
             verification_status = excluded.verification_status,
             lead_quality_score = excluded.lead_quality_score,
             score_reason = excluded.score_reason,
+            unified_priority_score = CASE
+                WHEN COALESCE(companies.cde_run_id, '') != '' THEN companies.unified_priority_score
+                ELSE excluded.unified_priority_score
+            END,
+            priority_band = CASE
+                WHEN COALESCE(companies.cde_run_id, '') != '' THEN companies.priority_band
+                ELSE excluded.priority_band
+            END,
+            priority_reason = CASE
+                WHEN COALESCE(companies.cde_run_id, '') != '' THEN companies.priority_reason
+                ELSE excluded.priority_reason
+            END,
+            tenant_id = COALESCE(NULLIF(excluded.tenant_id, ''), companies.tenant_id),
             updated_at = excluded.updated_at,
             last_verified_at = excluded.last_verified_at
     """
@@ -804,8 +906,21 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
         try:
             with conn:
                 conn.executemany(sql_company, rows)
-                if ev_rows:
-                    conn.executemany(sql_ev, ev_rows)
+                if ev_rows and seen_cids:
+                    placeholders = ",".join("?" for _ in seen_cids)
+                    existing_ev = {
+                        (r["company_id"], r["field_name"], r["field_value"], r["evidence_excerpt"])
+                        for r in conn.execute(
+                            f"SELECT company_id, field_name, field_value, evidence_excerpt FROM company_evidence WHERE company_id IN ({placeholders})",
+                            tuple(seen_cids),
+                        ).fetchall()
+                    }
+                    new_ev_rows = [
+                        row for row in ev_rows
+                        if (row[0], row[1], row[2], row[4]) not in existing_ev
+                    ]
+                    if new_ev_rows:
+                        conn.executemany(sql_ev, new_ev_rows)
             
             # Mirror to Supabase if configured and enabled
             from app.config import USE_SUPABASE
@@ -824,102 +939,9 @@ def save_companies_batch(companies_list: list[dict[str, Any]], db_path: str = DA
 
 def save_company(company_data: dict[str, Any], db_path: str = DATABASE_PATH) -> str:
     """Save or merge canonical company record and its supporting evidence."""
-    now = datetime.now(timezone.utc).isoformat()
-    company_id = company_data.get("company_id")
-    if not company_id:
-        domain = company_data.get("website", "").lower().replace("https://", "").replace("http://", "").split("/")[0]
-        name_slug = "".join(c for c in company_data.get("company_name", "").lower() if c.isalnum() or c == "-")[:40]
-        company_id = f"{name_slug}-{domain}" if domain else f"{name_slug}-{int(time.time()*1000)}"
-
-    services_json = json.dumps(company_data.get("services") or []) if isinstance(company_data.get("services"), list) else str(company_data.get("services") or "[]")
-
-    with _DB_LOCK:
-        conn = _get_connection(db_path)
-        try:
-            with conn:
-                conn.execute(
-                    """
-                    INSERT INTO companies (
-                        company_id, company_name, industry_category, industry_subcategory,
-                        country, state, city, locality, website, phone, email,
-                        contact_person, contact_role, company_size, company_age,
-                        services, location_type, verification_status,
-                        lead_quality_score, score_reason,
-                        created_at, updated_at, last_verified_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(company_id) DO UPDATE SET
-                        company_name = COALESCE(NULLIF(excluded.company_name, ''), companies.company_name),
-                        industry_subcategory = COALESCE(NULLIF(excluded.industry_subcategory, ''), companies.industry_subcategory),
-                        state = COALESCE(NULLIF(excluded.state, ''), companies.state),
-                        city = COALESCE(NULLIF(excluded.city, ''), companies.city),
-                        locality = COALESCE(NULLIF(excluded.locality, ''), companies.locality),
-                        website = COALESCE(NULLIF(excluded.website, ''), companies.website),
-                        phone = COALESCE(NULLIF(excluded.phone, ''), companies.phone),
-                        email = COALESCE(NULLIF(excluded.email, ''), companies.email),
-                        contact_person = COALESCE(NULLIF(excluded.contact_person, ''), companies.contact_person),
-                        contact_role = COALESCE(NULLIF(excluded.contact_role, ''), companies.contact_role),
-                        company_size = COALESCE(NULLIF(excluded.company_size, 'unknown'), companies.company_size),
-                        company_age = COALESCE(NULLIF(excluded.company_age, 'unknown'), companies.company_age),
-                        services = excluded.services,
-                        location_type = excluded.location_type,
-                        verification_status = excluded.verification_status,
-                        lead_quality_score = excluded.lead_quality_score,
-                        score_reason = excluded.score_reason,
-                        updated_at = excluded.updated_at,
-                        last_verified_at = excluded.last_verified_at
-                    """,
-                    (
-                        company_id,
-                        company_data.get("company_name", ""),
-                        company_data.get("industry_category", "Digital Marketing"),
-                        company_data.get("industry_subcategory", ""),
-                        company_data.get("country", "India"),
-                        company_data.get("state", ""),
-                        company_data.get("city", ""),
-                        company_data.get("locality", ""),
-                        company_data.get("website", ""),
-                        company_data.get("phone", ""),
-                        company_data.get("email", ""),
-                        company_data.get("contact_person", ""),
-                        company_data.get("contact_role", ""),
-                        company_data.get("company_size", "unknown"),
-                        company_data.get("company_age", "unknown"),
-                        services_json,
-                        company_data.get("location_type", "unverified"),
-                        company_data.get("verification_status", "unverified"),
-                        company_data.get("lead_quality_score", 0),
-                        company_data.get("score_reason", ""),
-                        now,
-                        now,
-                        now,
-                    ),
-                )
-
-                # Store field-level evidence
-                evidence_items = company_data.get("evidence_items") or []
-                source_url = company_data.get("website") or company_data.get("source_url") or ""
-                for ev in evidence_items:
-                    conn.execute(
-                        """
-                        INSERT INTO company_evidence (
-                            company_id, field_name, field_value, source_url,
-                            evidence_excerpt, retrieved_at, verification_status
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            company_id,
-                            ev.get("field_name", "general"),
-                            ev.get("field_value", ""),
-                            ev.get("source_url") or source_url,
-                            ev.get("evidence_excerpt", ""),
-                            now,
-                            ev.get("verification_status", "verified"),
-                        ),
-                    )
-        finally:
-            conn.close()
-
-    return company_id
+    item = dict(company_data)
+    save_companies_batch([item], db_path=db_path)
+    return str(item.get("company_id") or "")
 
 
 def get_companies_by_location(
@@ -1362,22 +1384,25 @@ def list_crm_export_logs(
             conn.close()
 
 
-def reset_city_scrape_state(city: str = "", db_path: str = DATABASE_PATH) -> None:
-    """Reset stored leads and discovery frontier to 0 before starting a new scrape or on app startup."""
+def reset_city_scrape_state(
+    city: str = "",
+    db_path: str = DATABASE_PATH,
+    clear_companies: bool = False,
+) -> None:
+    """Clear transient crawl queue state before a run; preserve canonical companies & evidence unless explicitly requested."""
     clean_city = (city or "").strip()
     with _DB_LOCK:
         conn = _get_connection(db_path)
         try:
             with conn:
-                if clean_city:
-                    conn.execute("DELETE FROM companies WHERE LOWER(city) = LOWER(?)", (clean_city,))
+                conn.execute("DELETE FROM crawl_frontier WHERE status IN ('pending', 'running')")
+                if clear_companies:
+                    if clean_city:
+                        conn.execute("DELETE FROM companies WHERE LOWER(city) = LOWER(?)", (clean_city,))
+                    else:
+                        conn.execute("DELETE FROM companies")
+                        conn.execute("DELETE FROM company_evidence")
                     conn.execute("DELETE FROM discovered_urls")
-                    conn.execute("DELETE FROM crawl_frontier")
-                else:
-                    conn.execute("DELETE FROM companies")
-                    conn.execute("DELETE FROM company_evidence")
-                    conn.execute("DELETE FROM discovered_urls")
-                    conn.execute("DELETE FROM crawl_frontier")
         finally:
             conn.close()
 
@@ -1458,15 +1483,42 @@ def update_company_cde_status(
     tier: str = "",
     contact_person: str = "",
     contact_role: str = "",
+    open_conflicts_count: int = 0,
     db_path: str = DATABASE_PATH,
 ) -> bool:
-    """Sync latest CDE run status, score, tier, and verified decision-maker back onto companies table."""
+    """Sync latest CDE run status, score, tier, unified priority, and verified DM onto companies safely."""
     if not company_id:
         return False
+    from app.cde.prioritization import compute_unified_priority
+
     now = datetime.now(timezone.utc).isoformat()
     with _DB_LOCK:
         conn = _get_connection(db_path)
         try:
+            existing = conn.execute(
+                "SELECT lead_quality_score, score_reason, cde_run_id, bda_status FROM companies WHERE company_id = ?",
+                (company_id,),
+            ).fetchone()
+            if not existing:
+                return False
+
+            prev_status = (existing["bda_status"] or "").upper()
+            # Never overwrite an already-qualified/approved CDE profile with a failed retry attempt
+            if (bda_status or "").upper() == "FAILED" and prev_status in (
+                "AWAITING_BDA",
+                "APPROVED_BY_BDA",
+                "NEEDS_HUMAN_REVIEW",
+            ):
+                return True
+
+            prio = compute_unified_priority(
+                scraper_score=existing["lead_quality_score"] or 0,
+                cde_score=score,
+                cde_tier=tier,
+                bda_status=bda_status,
+                open_conflicts_count=open_conflicts_count,
+                lead_quality_reason=existing["score_reason"] or "",
+            )
             with conn:
                 cur = conn.execute(
                     """
@@ -1475,6 +1527,9 @@ def update_company_cde_status(
                         bda_status = ?,
                         cde_score = COALESCE(?, cde_score),
                         cde_tier = COALESCE(NULLIF(?, ''), cde_tier),
+                        unified_priority_score = ?,
+                        priority_band = ?,
+                        priority_reason = ?,
                         contact_person = COALESCE(NULLIF(?, ''), contact_person),
                         contact_role = COALESCE(NULLIF(?, ''), contact_role),
                         updated_at = ?
@@ -1485,6 +1540,9 @@ def update_company_cde_status(
                         bda_status,
                         score,
                         tier,
+                        prio["unified_priority_score"],
+                        prio["priority_band"],
+                        prio["priority_reason"],
                         contact_person,
                         contact_role,
                         now,
@@ -1500,22 +1558,44 @@ def list_companies_for_cde(
     city: str = "",
     search: str = "",
     limit: int = 100,
+    tenant_id: str = "",
+    campaign_id: str = "",
     db_path: str = DATABASE_PATH,
 ) -> list[dict[str, Any]]:
-    """List scraped companies available for CDE deep discovery with their current BDA status."""
+    """List scraped companies available for CDE deep discovery with unified priority & BDA status."""
     with _DB_LOCK:
         conn = _get_connection(db_path)
         try:
-            query = "SELECT * FROM companies WHERE website IS NOT NULL AND website != ''"
-            params: list[Any] = []
+            if campaign_id.strip():
+                query = (
+                    "SELECT c.* FROM companies c "
+                    "INNER JOIN campaign_companies cc ON c.company_id = cc.company_id "
+                    "WHERE cc.campaign_id = ? AND c.website IS NOT NULL AND c.website != ''"
+                )
+                params: list[Any] = [campaign_id.strip()]
+                alias = "c."
+            else:
+                query = "SELECT * FROM companies WHERE website IS NOT NULL AND website != ''"
+                params = []
+                alias = ""
+
             if city.strip():
-                query += " AND LOWER(city) = LOWER(?)"
+                query += f" AND LOWER({alias}city) = LOWER(?)"
                 params.append(city.strip())
+            if tenant_id.strip():
+                query += f" AND COALESCE({alias}tenant_id, 'default') = ?"
+                params.append(tenant_id.strip())
             if search.strip():
                 pat = f"%{search.strip().lower()}%"
-                query += " AND (LOWER(company_name) LIKE ? OR LOWER(website) LIKE ? OR LOWER(city) LIKE ? OR LOWER(industry_category) LIKE ?)"
+                query += (
+                    f" AND (LOWER({alias}company_name) LIKE ? OR LOWER({alias}website) LIKE ? "
+                    f"OR LOWER({alias}city) LIKE ? OR LOWER({alias}industry_category) LIKE ?)"
+                )
                 params.extend([pat, pat, pat, pat])
-            query += " ORDER BY lead_quality_score DESC, (phone != '') DESC, updated_at DESC LIMIT ?"
+            query += (
+                f" ORDER BY {alias}unified_priority_score DESC, {alias}lead_quality_score DESC, "
+                f"({alias}phone != '') DESC, {alias}updated_at DESC LIMIT ?"
+            )
             params.append(limit)
             rows = conn.execute(query, params).fetchall()
             out: list[dict[str, Any]] = []
@@ -1528,6 +1608,227 @@ def list_companies_for_cde(
                         d["services"] = []
                 out.append(d)
             return out
+        finally:
+            conn.close()
+
+
+# =========================================================================
+# Campaign ICP Configuration & Multi-Campaign Company Linkage
+# =========================================================================
+
+def save_campaign_icp(icp_data: dict[str, Any], db_path: str = DATABASE_PATH) -> dict[str, Any]:
+    """Create or update a campaign-specific Ideal Customer Profile configuration."""
+    now = datetime.now(timezone.utc).isoformat()
+    icp_id = (icp_data.get("icp_id") or "").strip() or f"icp_{uuid.uuid4().hex[:10]}"
+    campaign_id = (icp_data.get("campaign_id") or "").strip()
+    icp_name = (icp_data.get("icp_name") or "Custom Campaign ICP").strip()
+    tenant_id = (icp_data.get("tenant_id") or "default").strip() or "default"
+
+    target_cities_json = json.dumps(icp_data.get("target_cities") or [])
+    target_locs_json = json.dumps(icp_data.get("target_localities") or [])
+    offerings_json = json.dumps(icp_data.get("target_offerings") or [])
+    req_signals_json = json.dumps(icp_data.get("required_signals") or [])
+    excl_signals_json = json.dumps(icp_data.get("exclusion_signals") or [])
+    weights_json = json.dumps(icp_data.get("criteria_weights") or {})
+
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO campaign_icps (
+                        icp_id, campaign_id, icp_name, description, industry_category,
+                        target_cities, target_localities, target_offerings,
+                        required_signals, exclusion_signals, criteria_weights,
+                        tenant_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(icp_id) DO UPDATE SET
+                        campaign_id = COALESCE(NULLIF(excluded.campaign_id, ''), campaign_icps.campaign_id),
+                        icp_name = excluded.icp_name,
+                        description = excluded.description,
+                        industry_category = excluded.industry_category,
+                        target_cities = excluded.target_cities,
+                        target_localities = excluded.target_localities,
+                        target_offerings = excluded.target_offerings,
+                        required_signals = excluded.required_signals,
+                        exclusion_signals = excluded.exclusion_signals,
+                        criteria_weights = excluded.criteria_weights,
+                        tenant_id = excluded.tenant_id,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        icp_id,
+                        campaign_id,
+                        icp_name,
+                        icp_data.get("description") or "",
+                        icp_data.get("industry_category") or "",
+                        target_cities_json,
+                        target_locs_json,
+                        offerings_json,
+                        req_signals_json,
+                        excl_signals_json,
+                        weights_json,
+                        tenant_id,
+                        now,
+                        now,
+                    ),
+                )
+        finally:
+            conn.close()
+    return get_campaign_icp(icp_id=icp_id, db_path=db_path) or {}
+
+
+def _hydrate_icp_row(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    for col in ("target_cities", "target_localities", "target_offerings", "required_signals", "exclusion_signals", "criteria_weights"):
+        raw = d.get(col)
+        if isinstance(raw, str):
+            try:
+                d[col] = json.loads(raw)
+            except Exception:
+                d[col] = {} if col == "criteria_weights" else []
+    return d
+
+
+def get_campaign_icp(
+    icp_id: str = "",
+    campaign_id: str = "",
+    db_path: str = DATABASE_PATH,
+) -> Optional[dict[str, Any]]:
+    """Fetch campaign ICP by icp_id or campaign_id."""
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            row = None
+            if icp_id.strip():
+                row = conn.execute("SELECT * FROM campaign_icps WHERE icp_id = ?", (icp_id.strip(),)).fetchone()
+            elif campaign_id.strip():
+                row = conn.execute(
+                    "SELECT * FROM campaign_icps WHERE campaign_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (campaign_id.strip(),),
+                ).fetchone()
+            return _hydrate_icp_row(row) if row else None
+        finally:
+            conn.close()
+
+
+def list_campaign_icps(tenant_id: str = "", db_path: str = DATABASE_PATH) -> list[dict[str, Any]]:
+    """List saved campaign ICP profiles."""
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            if tenant_id.strip():
+                rows = conn.execute(
+                    "SELECT * FROM campaign_icps WHERE COALESCE(tenant_id, 'default') = ? ORDER BY updated_at DESC",
+                    (tenant_id.strip(),),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM campaign_icps ORDER BY updated_at DESC").fetchall()
+            return [_hydrate_icp_row(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def link_campaign_companies(
+    campaign_id: str,
+    leads: list[dict[str, Any]],
+    run_id: str = "",
+    icp_id: str = "",
+    tenant_id: str = "default",
+    db_path: str = DATABASE_PATH,
+) -> int:
+    """Associate canonical companies with a campaign/run without duplicating company rows."""
+    clean_camp = (campaign_id or run_id or "").strip()
+    if not clean_camp or not leads:
+        return 0
+    now = datetime.now(timezone.utc).isoformat()
+    clean_tenant = (tenant_id or "default").strip() or "default"
+    link_rows = []
+    seen: set[str] = set()
+    for item in leads:
+        cid = (item.get("company_id") or "").strip()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        link_rows.append((
+            clean_camp,
+            cid,
+            run_id or clean_camp,
+            item.get("city", ""),
+            item.get("locality", ""),
+            item.get("sector") or item.get("industry_category", ""),
+            icp_id or item.get("icp_id", ""),
+            clean_tenant,
+            now,
+        ))
+    if not link_rows:
+        return 0
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            with conn:
+                conn.executemany(
+                    """
+                    INSERT INTO campaign_companies (
+                        campaign_id, company_id, run_id, city, locality_matched,
+                        industry_category, icp_id, tenant_id, discovered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(campaign_id, company_id) DO UPDATE SET
+                        run_id = excluded.run_id,
+                        locality_matched = COALESCE(NULLIF(excluded.locality_matched, ''), campaign_companies.locality_matched),
+                        icp_id = COALESCE(NULLIF(excluded.icp_id, ''), campaign_companies.icp_id)
+                    """,
+                    link_rows,
+                )
+            return len(link_rows)
+        finally:
+            conn.close()
+
+
+def get_campaign_companies(
+    campaign_id: str,
+    tenant_id: str = "",
+    db_path: str = DATABASE_PATH,
+) -> list[dict[str, Any]]:
+    """Return canonical company rows belonging to a campaign."""
+    return list_companies_for_cde(campaign_id=campaign_id, tenant_id=tenant_id, limit=500, db_path=db_path)
+
+
+def find_recent_cde_run(
+    company_id: str = "",
+    website: str = "",
+    icp_hash: str = "",
+    tenant_id: str = "",
+    db_path: str = DATABASE_PATH,
+) -> Optional[str]:
+    """Return latest non-FAILED cde_runs.run_id for the same company + ICP hash (duplicate prevention)."""
+    cid = (company_id or "").strip()
+    web = (website or "").strip().lower().rstrip("/")
+    if not cid and not web:
+        return None
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conds = ["status != 'FAILED'"]
+            params: list[Any] = []
+            if cid:
+                conds.append("company_id = ?")
+                params.append(cid)
+            else:
+                conds.append("LOWER(RTRIM(website, '/')) = ?")
+                params.append(web)
+            if icp_hash:
+                conds.append("(COALESCE(icp_hash, '') = '' OR icp_hash = ?)")
+                params.append(icp_hash)
+            if tenant_id.strip():
+                conds.append("COALESCE(tenant_id, 'default') = ?")
+                params.append(tenant_id.strip())
+            row = conn.execute(
+                f"SELECT run_id FROM cde_runs WHERE {' AND '.join(conds)} ORDER BY updated_at DESC LIMIT 1",
+                params,
+            ).fetchone()
+            return row["run_id"] if row else None
         finally:
             conn.close()
 

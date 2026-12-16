@@ -122,6 +122,15 @@ export default function App() {
     }
   }, [selectedRunId, showLauncher, loadRunBundle]);
 
+  useEffect(() => {
+    if (!selectedRunId || showLauncher || runDetail?.status !== "RUNNING") return;
+    const id = window.setInterval(() => {
+      void loadRunBundle(selectedRunId);
+      void api.listRuns().then(setRuns).catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [selectedRunId, showLauncher, runDetail?.status, loadRunBundle]);
+
   const handleStartRun = async (payload: {
     company: string;
     website: string;
@@ -130,6 +139,9 @@ export default function App() {
     city?: string;
     industry?: string;
     research_provider?: string;
+    icp_profile?: Record<string, unknown>;
+    async_mode?: boolean;
+    force_refresh?: boolean;
   }) => {
     setLaunching(true);
     setLaunchError(null);

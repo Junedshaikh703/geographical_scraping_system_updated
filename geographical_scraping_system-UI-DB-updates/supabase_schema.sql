@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS public.companies (
     bda_status TEXT DEFAULT '',
     cde_score NUMERIC DEFAULT 0.0,
     cde_tier TEXT DEFAULT '',
+    unified_priority_score NUMERIC DEFAULT 0.0,
+    priority_band TEXT DEFAULT 'UNRESEARCHED',
+    priority_reason TEXT DEFAULT '',
+    tenant_id TEXT DEFAULT 'default',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_verified_at TEXT DEFAULT ''
@@ -189,6 +193,13 @@ CREATE TABLE IF NOT EXISTS public.cde_runs (
     status TEXT DEFAULT 'RUNNING',
     reported_score NUMERIC,
     reported_tier TEXT DEFAULT '',
+    campaign_id TEXT DEFAULT '',
+    icp_id TEXT DEFAULT '',
+    icp_hash TEXT DEFAULT '',
+    tenant_id TEXT DEFAULT 'default',
+    llm_tokens_in INT DEFAULT 0,
+    llm_tokens_out INT DEFAULT 0,
+    estimated_cost_usd NUMERIC DEFAULT 0.0,
     state_json TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -209,8 +220,43 @@ CREATE TABLE IF NOT EXISTS public.cde_events (
 
 CREATE INDEX IF NOT EXISTS idx_cde_events_run_id ON public.cde_events(run_id);
 
+-- 10. CAMPAIGN ICPS (Campaign-specific Ideal Customer Profiles)
+CREATE TABLE IF NOT EXISTS public.campaign_icps (
+    icp_id TEXT PRIMARY KEY,
+    campaign_id TEXT DEFAULT '',
+    icp_name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    industry_category TEXT DEFAULT '',
+    target_cities JSONB DEFAULT '[]'::jsonb,
+    target_localities JSONB DEFAULT '[]'::jsonb,
+    target_offerings JSONB DEFAULT '[]'::jsonb,
+    required_signals JSONB DEFAULT '[]'::jsonb,
+    exclusion_signals JSONB DEFAULT '[]'::jsonb,
+    criteria_weights JSONB DEFAULT '{}'::jsonb,
+    tenant_id TEXT DEFAULT 'default',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. CAMPAIGN COMPANIES (Many-to-many campaign-to-company references)
+CREATE TABLE IF NOT EXISTS public.campaign_companies (
+    id BIGSERIAL PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    company_id TEXT NOT NULL REFERENCES public.companies(company_id) ON DELETE CASCADE,
+    run_id TEXT DEFAULT '',
+    city TEXT DEFAULT '',
+    locality_matched TEXT DEFAULT '',
+    industry_category TEXT DEFAULT '',
+    icp_id TEXT DEFAULT '',
+    tenant_id TEXT DEFAULT 'default',
+    discovered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(campaign_id, company_id)
+);
+
 ALTER TABLE public.cde_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cde_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.campaign_icps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.campaign_companies ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
@@ -219,6 +265,12 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on cde_events') THEN
         CREATE POLICY "Allow service role full access on cde_events" ON public.cde_events FOR ALL USING (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on campaign_icps') THEN
+        CREATE POLICY "Allow service role full access on campaign_icps" ON public.campaign_icps FOR ALL USING (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on campaign_companies') THEN
+        CREATE POLICY "Allow service role full access on campaign_companies" ON public.campaign_companies FOR ALL USING (true);
     END IF;
 END $$;
 

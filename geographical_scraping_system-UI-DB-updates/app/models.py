@@ -15,6 +15,10 @@ class ScrapeRequest(BaseModel):
     batch_size: int = Field(default=10, ge=1)
     webhook_url: Optional[str] = ""
     run_cde_top_n: int = Field(default=0, ge=0, le=20)
+    run_cde_async: bool = False
+    icp_id: str = ""
+    icp_profile: Optional[Dict[str, Any]] = None
+    tenant_id: str = "default"
 
 
 class Lead(BaseModel):
@@ -41,6 +45,14 @@ class Lead(BaseModel):
     lead_quality_score: int = Field(default=0, ge=0, le=100)
     score_reason: str = ""
     evidence: List[str] = []
+    company_id: str = ""
+    unified_priority_score: Optional[float] = None
+    priority_band: str = ""
+    priority_reason: str = ""
+    cde_run_id: str = ""
+    bda_status: str = ""
+    cde_score: Optional[float] = None
+    cde_tier: str = ""
 
 
 class ScrapeResponse(BaseModel):
@@ -72,6 +84,10 @@ class CampaignStartRequest(BaseModel):
     country: str = "India"
     phone_required: bool = True
     run_cde_top_n: int = Field(default=0, ge=0, le=20)
+    run_cde_async: bool = False
+    icp_id: str = ""
+    icp_profile: Optional[Dict[str, Any]] = None
+    tenant_id: str = "default"
 
 
 class CampaignStatusResponse(BaseModel):

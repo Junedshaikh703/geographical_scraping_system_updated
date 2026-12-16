@@ -477,7 +477,8 @@ function renderQualifiedTable(leads, container) {
       <td>
         <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
           <span class="badge badge-qualified">Qualified</span>
-          ${lead.lead_quality_score ? `<span style="font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--violet-bg); color: #6d28d9; border: 1px solid var(--violet-border);" title="${escapeHtml(lead.score_reason || '')}">⭐ ${lead.lead_quality_score}/100</span>` : ''}
+          ${lead.lead_quality_score ? `<span style="font-weight: 800; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--violet-bg); color: #6d28d9; border: 1px solid var(--violet-border);" title="${escapeHtml(lead.score_reason || '')}">⭐ Readiness ${lead.lead_quality_score}/100</span>` : ''}
+          ${lead.priority_band && lead.priority_band !== 'UNRESEARCHED' ? `<span style="font-weight: 700; font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0;" title="${escapeHtml(lead.priority_reason || '')}">${escapeHtml(lead.priority_band)} (${Number(lead.unified_priority_score || 0).toFixed(0)}/100)</span>` : ''}
         </div>
         <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">${escapeHtml(lead.contact_validation || 'verified')}</div>
       </td>
@@ -612,6 +613,22 @@ if (form) {
       resultsContainer.innerHTML = '<div class="status-banner" style="margin-top: 10px;">Crawling web sources for ' + escapeHtml(city) + '...</div>';
     }
 
+    function _buildCampaignIcpOverride(cat, cityVal) {
+      const reqEl = document.getElementById("icpRequiredSignals");
+      const exclEl = document.getElementById("icpExclusionSignals");
+      const reqSigs = (reqEl && reqEl.value ? reqEl.value.split(",") : []).map(s => s.trim()).filter(Boolean);
+      const exclSigs = (exclEl && exclEl.value ? exclEl.value.split(",") : []).map(s => s.trim()).filter(Boolean);
+      if (!reqSigs.length && !exclSigs.length) return null;
+      return {
+        icp_name: `${cat || "B2B"} Campaign ICP (${cityVal || "India"})`,
+        industry_category: cat,
+        target_cities: cityVal ? [cityVal] : [],
+        required_signals: reqSigs,
+        exclusion_signals: exclSigs,
+      };
+    }
+
+    const customIcp = _buildCampaignIcpOverride(category, city);
     const isMultiCampaign = Boolean(multiLocalityCheckbox && multiLocalityCheckbox.checked);
 
     if (isMultiCampaign) {
@@ -636,6 +653,7 @@ if (form) {
             target_limit: limit,
             phone_required: phoneOnly,
             run_cde_top_n: (runCdeTopNCheckbox && runCdeTopNCheckbox.checked) ? 3 : 0,
+            icp_profile: customIcp,
           }),
         });
 
@@ -682,6 +700,7 @@ if (form) {
       webhook_url: webhookUrlInput ? webhookUrlInput.value.trim() : "",
       batch_size: batchSizeVal,
       run_cde_top_n: (runCdeTopNCheckbox && runCdeTopNCheckbox.checked) ? 3 : 0,
+      icp_profile: customIcp,
     };
 
     const scrapeStartTime = performance.now();
@@ -869,6 +888,7 @@ function renderLeadCdeCell(lead) {
 
   if (runId) {
     const statusMap = {
+      RUNNING: "🔄 Running...",
       AWAITING_BDA: "⏳ Awaiting BDA",
       APPROVED_BY_BDA: "✅ BDA Approved",
       REJECTED_BY_BDA: "✖ BDA Rejected",
@@ -876,14 +896,22 @@ function renderLeadCdeCell(lead) {
       FAILED: "✖ Failed",
     };
     const label = statusMap[bdaStatus] || bdaStatus || "Ready";
+    const prioScore = (matchedRun && matchedRun.unified_priority_score != null)
+      ? matchedRun.unified_priority_score
+      : lead.unified_priority_score;
+    const prioBand = (matchedRun && matchedRun.priority_band) || lead.priority_band || "";
     const scorePill = (cdeScore !== null && cdeScore > 0)
       ? `<span style="font-size: 11px; font-weight: 700; color: #4338ca; background: #eef2ff; padding: 2px 6px; border-radius: 4px;">ICP ${Number(cdeScore).toFixed(0)}/100</span>`
+      : "";
+    const prioPill = prioBand && prioBand !== "UNRESEARCHED" && prioScore != null
+      ? `<span style="font-size: 11px; font-weight: 700; color: #065f46; background: #ecfdf5; padding: 2px 6px; border-radius: 4px;">${escapeHtml(prioBand)} ${Number(prioScore).toFixed(0)}</span>`
       : "";
     return `
       <div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start;">
         <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
           <span style="font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: #f8fafc; border: 1px solid var(--border-light);">${escapeHtml(label)}</span>
           ${scorePill}
+          ${prioPill}
         </div>
         <a href="/cde?run_id=${encodeURIComponent(runId)}" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px; text-decoration: none;">
           Open BDA Workbench ↗
@@ -965,6 +993,7 @@ window.launchCdeForLead = async function (btn, encCid, encName, encWeb, encCity,
         industry,
         instruction: `Deep B2B discovery and qualification for ${company} (${city}).`,
         research_provider: "dakini_crawler",
+        async_mode: true,
       }),
     });
     if (!resp.ok) {

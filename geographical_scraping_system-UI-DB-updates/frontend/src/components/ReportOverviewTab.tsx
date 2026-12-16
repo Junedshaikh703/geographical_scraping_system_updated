@@ -76,6 +76,7 @@ export function ReportOverviewTab({
           </div>
           <div className="mt-1 truncate font-mono text-[11px] font-medium text-indigo-700">
             {qual?.tier ?? "Not qualified"}
+            {run.priority_band ? ` · ${run.priority_band} (${run.unified_priority_score?.toFixed(0) ?? "—"})` : ""}
           </div>
         </div>
 

@@ -70,13 +70,13 @@ class NullProvider(LLMProvider):
 class GeminiProvider(LLMProvider):
     name = "gemini"
 
-    def __init__(self, api_key: str | None, model: str = "gemini-2.0-flash", transport: httpx.BaseTransport | None = None):
+    def __init__(self, api_key: str | None, model: str = "gemini-3.8-flash", transport: httpx.BaseTransport | None = None):
         super().__init__()
         clean_key = (api_key or "").strip()
         if not clean_key or clean_key == "your-gemini-api-key-here":
             raise LLMUnavailable("GEMINI_API_KEY is not set.")
         self.api_key = clean_key
-        self.model = (model or "gemini-2.0-flash").strip()
+        self.model = (model or "gemini-3.8-flash").strip()
         self.transport = transport
 
     def _complete(self, system: str, user: str) -> tuple[str, int, int]:
@@ -147,7 +147,7 @@ def get_llm(settings) -> LLMProvider:
     if p == "none":
         return NullProvider()
     if p == "gemini":
-        return GeminiProvider(settings.gemini_api_key, settings.llm_model or settings.gemini_model or "gemini-2.0-flash")
+        return GeminiProvider(settings.gemini_api_key, settings.llm_model or settings.gemini_model or "gemini-3.8-flash")
     if p == "anthropic":
         return AnthropicProvider(settings.anthropic_api_key, settings.llm_model or "claude-sonnet-5-5")
     if p == "openai":

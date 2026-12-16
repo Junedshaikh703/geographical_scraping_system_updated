@@ -8,10 +8,12 @@ and halts the run with the unresolved issues preserved for the BDA.
 from __future__ import annotations
 
 import inspect
+import threading
 import time
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
@@ -26,6 +28,7 @@ from .agents.research import ResearchAgent, ResearchReviewAgent
 from .agents.verification import VerificationAgent, VerificationReviewAgent
 from .config import Settings
 from .evidence import EvidenceStore, SourceUnavailable
+from .icp import compute_icp_hash, is_sarvam_target, resolve_icp_profile
 from .llm import LLMProvider, NullProvider
 from .research_providers import get_research_provider
 from .schemas import STAGES, Attempt, BDADecision, Decision, Issue, StageState, WorkflowState
@@ -58,6 +61,9 @@ class Engine:
         self.llm = llm or NullProvider()
         self._evidence_override = evidence
         self._evidence: dict[str, EvidenceStore] = {}
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cde-worker")
+        self._rate_sem = threading.Semaphore(2)
+        self._futures: dict[str, Future] = {}
         self.graph = self._build()
 
     # ---------------- helpers ----------------
@@ -88,13 +94,17 @@ class Engine:
             city=wf.city,
             industry=wf.industry,
             company_id=wf.company_id,
+            campaign_id=wf.campaign_id,
+            icp_id=wf.icp_id,
+            icp_profile=wf.icp_profile,
+            tenant_id=wf.tenant_id,
         )
 
     def _sync_company_link(self, wf: WorkflowState) -> None:
         if not wf.company_id:
             return
         try:
-            from app.services.persistence import update_company_cde_status
+            from app.services.persistence import get_company_by_id, update_company_cde_status
             score, tier = _extract_score_and_tier(wf)
             dm_out = wf.stages.get("decision_makers")
             cp, cr = "", ""
@@ -102,6 +112,12 @@ class Engine:
                 top_person = dm_out.approved_output["people"][0]
                 cp = top_person.get("name", "")
                 cr = top_person.get("title", "")
+            ver_out = wf.stages.get("verification")
+            conflicts = (
+                len((ver_out.approved_output or {}).get("conflicts", []))
+                if ver_out and ver_out.approved_output
+                else 0
+            )
             update_company_cde_status(
                 company_id=wf.company_id,
                 run_id=wf.run_id,
@@ -110,8 +126,13 @@ class Engine:
                 tier=tier,
                 contact_person=cp,
                 contact_role=cr,
+                open_conflicts_count=conflicts,
                 db_path=self.settings.dakini_db_path,
             )
+            comp = get_company_by_id(wf.company_id, db_path=self.settings.dakini_db_path)
+            if comp:
+                wf.unified_priority_score = comp.get("unified_priority_score")
+                wf.priority_band = comp.get("priority_band", "")
         except Exception:
             pass
 
@@ -292,11 +313,48 @@ class Engine:
     # ---------------- public API ----------------
     def _run_graph(self, wf: WorkflowState) -> WorkflowState:
         limit = 20 * (len(STAGES) * (2 + max(self.settings.default_max_retries, *self.settings.max_retries.values(), 0) * 2) + 10)
-        out = self.graph.invoke({"wf": wf}, {"recursion_limit": limit})
+        c0, in0, out0 = self.llm.usage.calls, self.llm.usage.input_tokens, self.llm.usage.output_tokens
+        with self._rate_sem:
+            out = self.graph.invoke({"wf": wf}, {"recursion_limit": limit})
         final_wf = out["wf"]
-        self.db.save(final_wf)
+        dc = max(0, self.llm.usage.calls - c0)
+        din = max(0, self.llm.usage.input_tokens - in0)
+        dout = max(0, self.llm.usage.output_tokens - out0)
+        final_wf.llm_calls += dc
+        final_wf.llm_input_tokens += din
+        final_wf.llm_output_tokens += dout
+        if self.settings.price_in_per_mtok or self.settings.price_out_per_mtok:
+            final_wf.estimated_cost_usd = round(
+                (
+                    final_wf.llm_input_tokens * self.settings.price_in_per_mtok
+                    + final_wf.llm_output_tokens * self.settings.price_out_per_mtok
+                )
+                / 1_000_000,
+                6,
+            )
         self._sync_company_link(final_wf)
+        self.db.save(final_wf)
         return final_wf
+
+    def _run_background(self, run_id: str) -> None:
+        wf = self.db.load(run_id)
+        if wf is None:
+            return
+        try:
+            self._run_graph(wf)
+        except Exception as exc:  # noqa: BLE001
+            wf.status = "FAILED"
+            wf.route = "end"
+            wf.open_issues = [Issue(code="BACKGROUND_WORKER_ERROR", severity="critical", message=f"{type(exc).__name__}: {exc}")]
+            self._ev(wf, "RUN_FAILED", message=str(exc))
+            self._sync_company_link(wf)
+            self.db.save(wf)
+
+    def wait_for_run(self, run_id: str, timeout: float = 15.0) -> WorkflowState | None:
+        fut = self._futures.get(run_id)
+        if fut is not None:
+            fut.result(timeout=timeout)
+        return self.db.load(run_id)
 
     def start(
         self,
@@ -308,7 +366,50 @@ class Engine:
         city: str = "",
         industry: str = "",
         research_provider: str = "",
+        campaign_id: str = "",
+        icp_id: str = "",
+        icp_profile: dict[str, Any] | None = None,
+        tenant_id: str = "default",
+        async_mode: bool = False,
+        force_refresh: bool = False,
     ) -> WorkflowState:
+        resolved_icp_dict = dict(icp_profile or {})
+        if icp_id and not resolved_icp_dict:
+            try:
+                from app.services.persistence import get_campaign_icp
+                loaded_icp = get_campaign_icp(icp_id=icp_id, db_path=self.settings.dakini_db_path)
+                if loaded_icp:
+                    resolved_icp_dict = loaded_icp
+            except Exception:
+                pass
+
+        prof_obj, _, _ = resolve_icp_profile(
+            company=company,
+            website=website,
+            industry=industry,
+            city=city,
+            icp_override=resolved_icp_dict or None,
+        )
+        # Keep stored icp_profile compact and canonical; keep empty dict on Sarvam default so legacy tests match
+        stored_icp = (
+            prof_obj.model_dump()
+            if (resolved_icp_dict or not is_sarvam_target(company, website))
+            else {}
+        )
+        icp_hash = compute_icp_hash(stored_icp) if stored_icp else "sarvam_default"
+        clean_tenant = (tenant_id or "default").strip() or "default"
+
+        if not force_refresh and run_id is None and (company_id or website):
+            existing = self.db.find_latest_run(
+                company_id=company_id,
+                website=website,
+                icp_hash=icp_hash if stored_icp else "",
+                tenant_id=clean_tenant,
+            )
+            if existing is not None:
+                existing._deduplicated = True
+                return existing
+
         wf = WorkflowState(
             run_id=run_id or uuid.uuid4().hex[:12],
             company=company,
@@ -318,10 +419,19 @@ class Engine:
             city=city,
             industry=industry,
             research_provider=research_provider,
+            campaign_id=campaign_id,
+            icp_id=icp_id or prof_obj.icp_id,
+            icp_hash=icp_hash,
+            icp_profile=stored_icp,
+            tenant_id=clean_tenant,
         )
         for s in STAGES:
             wf.stages[s] = StageState(name=s, max_retries=self.settings.retries_for(s))
         self.db.save(wf)
+        if async_mode:
+            self._ev(wf, "RUN_QUEUED", company=wf.company, campaign_id=wf.campaign_id, icp_id=wf.icp_id)
+            self._futures[wf.run_id] = self._executor.submit(self._run_background, wf.run_id)
+            return wf
         return self._run_graph(wf)
 
     def resume(self, run_id: str) -> WorkflowState:

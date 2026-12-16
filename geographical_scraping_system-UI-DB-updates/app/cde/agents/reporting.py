@@ -100,9 +100,10 @@ class ReportingAgent(WorkingAgent):
             flag = " **TITLE CONFLICT between sources; confirm before outreach.**" if p["title_conflict"] else ""
             md.append(f"- **{p['name']}**: {p['title']}. Relevance: {p['relevance']}. {p['relevance_reason']}{flag} Source: [{ev['source_id']}]({ev['url']})")
         md += [""] + [f"- Not identified: {u}" for u in P["decision_makers"]["unknowns"]] + [""]
-        md += ["## ICP Qualification", f"*{qual['demand_vs_capability_note']}*", "", "| Criterion | Weight | Score (0-5) | Rationale | Evidence |", "|---|---|---|---|---|"]
+        md += ["## ICP Qualification", f"*{qual['demand_vs_capability_note']}*", "", "| Criterion | Status | Weight | Score (0-5) | Rationale | Evidence |", "|---|---|---|---|---|---|"]
         for c in qual["criteria"]:
-            md.append(f"| {c['name']} | {c['weight']:g} | {c['score']:g} | {c['rationale']} | {', '.join('[' + b + ']' for b in c['basis_claim_ids']) or 'none'} |")
+            st_lbl = c.get("status") or ("MET" if c["score"] >= 3.5 else "PARTIAL" if c["score"] >= 1.5 else "UNKNOWN")
+            md.append(f"| {c['name']} | {st_lbl} | {c['weight']:g} | {c['score']:g} | {c['rationale']} | {', '.join('[' + b + ']' for b in c['basis_claim_ids']) or 'none'} |")
             cited += c["basis_claim_ids"]
         md += ["", "**Fit gaps:**"] + [f"- {g}" for g in qual["fit_gaps"]] + [""]
         md += ["## Lead Score", f"**{qual['total_score']}/100, tier {qual['tier']}.** Formula: sum of weight x score / 5 across six criteria (weights sum to 100).", ""]

@@ -35,6 +35,13 @@ FIELDS = [
     "verification_status",
     "lead_quality_score",
     "score_reason",
+    "cde_score",
+    "cde_tier",
+    "bda_status",
+    "unified_priority_score",
+    "priority_band",
+    "priority_reason",
+    "cde_run_id",
 ]
 
 DISCOVERY_FIELDS = [

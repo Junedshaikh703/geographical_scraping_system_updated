@@ -16,6 +16,9 @@ interface NewRunPanelProps {
     city?: string;
     industry?: string;
     research_provider?: string;
+    icp_profile?: Record<string, unknown>;
+    async_mode?: boolean;
+    force_refresh?: boolean;
   }) => Promise<void>;
   onCancel?: () => void;
 }
@@ -36,6 +39,10 @@ export function NewRunPanel({ health, icp, submitting, error, onStartRun, onCanc
   const [city, setCity] = useState("");
   const [industry, setIndustry] = useState("");
   const [researchProvider, setResearchProvider] = useState("");
+  const [requiredSignals, setRequiredSignals] = useState("");
+  const [exclusionSignals, setExclusionSignals] = useState("");
+  const [asyncMode, setAsyncMode] = useState(false);
+  const [forceRefresh, setForceRefresh] = useState(false);
   const [instruction, setInstruction] = useState(
     "Research the target as a potential B2B customer for the hypothetical ICP.",
   );
@@ -65,6 +72,18 @@ export function NewRunPanel({ health, icp, submitting, error, onStartRun, onCanc
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company.trim() || !website.trim()) return;
+    const reqSigs = requiredSignals.split(",").map((s) => s.trim()).filter(Boolean);
+    const exclSigs = exclusionSignals.split(",").map((s) => s.trim()).filter(Boolean);
+    const customIcp =
+      reqSigs.length > 0 || exclSigs.length > 0
+        ? {
+            icp_name: `${industry.trim() || "Custom"} Campaign ICP (hypothetical, configurable)`,
+            industry_category: industry.trim(),
+            target_cities: city.trim() ? [city.trim()] : [],
+            required_signals: reqSigs,
+            exclusion_signals: exclSigs,
+          }
+        : undefined;
     await onStartRun({
       company: company.trim(),
       website: website.trim(),
@@ -73,6 +92,9 @@ export function NewRunPanel({ health, icp, submitting, error, onStartRun, onCanc
       city: city.trim(),
       industry: industry.trim(),
       research_provider: researchProvider.trim(),
+      icp_profile: customIcp,
+      async_mode: asyncMode,
+      force_refresh: forceRefresh,
     });
   };
 
@@ -273,6 +295,54 @@ export function NewRunPanel({ health, icp, submitting, error, onStartRun, onCanc
                 <option value="tavily">tavily (Web Search API)</option>
               </select>
             </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Campaign ICP Signals <span className="font-normal text-slate-400">(comma-separated, optional)</span>
+              </label>
+              <input
+                type="text"
+                value={requiredSignals}
+                onChange={(e) => setRequiredSignals(e.target.value)}
+                placeholder="e.g. cloud, SEO, SOC 2"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Exclusion Signals <span className="font-normal text-slate-400">(comma-separated, optional)</span>
+              </label>
+              <input
+                type="text"
+                value={exclusionSignals}
+                onChange={(e) => setExclusionSignals(e.target.value)}
+                placeholder="e.g. training institute, internship"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-700">
+            <label className="inline-flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={asyncMode}
+                onChange={(e) => setAsyncMode(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              Run asynchronously in background worker
+            </label>
+            <label className="inline-flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={forceRefresh}
+                onChange={(e) => setForceRefresh(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              Force fresh research (bypass duplicate guard)
+            </label>
           </div>
 
           <div>

@@ -24,7 +24,21 @@ def qualification_consistency(ctx: AgentContext, n: int = 5, seed: int = 7) -> d
         opp = list(prior["research"]["opportunities"])
         rng.shuffle(opp)
         prior["research"]["opportunities"] = opp
-        c2 = AgentContext(ctx.company, ctx.website, ctx.store, ctx.settings, ctx.llm, prior)
+        c2 = AgentContext(
+            ctx.company,
+            ctx.website,
+            ctx.store,
+            ctx.settings,
+            ctx.llm,
+            prior,
+            city=ctx.city,
+            industry=ctx.industry,
+            company_id=ctx.company_id,
+            campaign_id=ctx.campaign_id,
+            icp_id=ctx.icp_id,
+            icp_profile=ctx.icp_profile,
+            tenant_id=ctx.tenant_id,
+        )
         totals.append(total(score_icp(c2)[0]))
     return {"runs": n, "scores": totals, "stdev": statistics.pstdev(totals), "consistent": len(set(totals)) == 1}
 
@@ -87,8 +101,15 @@ def compute_metrics(wf: WorkflowState, events: list[dict], ctx: AgentContext, ll
     }
     if ver:
         m["qualification_consistency"] = qualification_consistency(ctx)
-    calls = llm_usage.calls if llm_usage else 0
+    calls = wf.llm_calls if wf.llm_calls else (llm_usage.calls if llm_usage else 0)
+    in_tok = wf.llm_input_tokens if wf.llm_calls else (llm_usage.input_tokens if llm_usage else 0)
+    out_tok = wf.llm_output_tokens if wf.llm_calls else (llm_usage.output_tokens if llm_usage else 0)
+    cost_est = (
+        wf.estimated_cost_usd
+        if wf.llm_calls
+        else (llm_usage.cost(ctx.settings.price_in_per_mtok, ctx.settings.price_out_per_mtok) if llm_usage else 0.0)
+    )
     m["tokens_and_cost"] = ({"llm_calls": 0, "note": "No LLM provider was configured; all agent logic was deterministic, so tokens and cost are zero by construction."}
-                            if calls == 0 else {"llm_calls": calls, "input_tokens": llm_usage.input_tokens, "output_tokens": llm_usage.output_tokens,
-                                                "estimated_cost_usd": llm_usage.cost(ctx.settings.price_in_per_mtok, ctx.settings.price_out_per_mtok)})
+                            if calls == 0 else {"llm_calls": calls, "input_tokens": in_tok, "output_tokens": out_tok,
+                                                "estimated_cost_usd": cost_est})
     return m

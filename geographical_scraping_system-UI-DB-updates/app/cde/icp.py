@@ -7,7 +7,15 @@ Demand (what the target is observed doing/needing) is kept separate from fit (wh
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from dataclasses import dataclass, field
+from typing import Any
+
+from app.config import get_industry_config
+
+from .schemas import ICPProfile
 
 ICP_NAME = "HypotheticalCo ICP v1 (hypothetical, for demonstration)"
 ICP_DESCRIPTION = (
@@ -178,4 +186,105 @@ GENERAL_RULES: list[SignalRule] = [
 def is_sarvam_target(company: str, website: str = "") -> bool:
     """Return True when the run targets the bundled Sarvam AI corpus/rules."""
     return "sarvam" in (company or "").lower() or "sarvam.ai" in (website or "").lower()
+
+
+def compute_icp_hash(profile: dict[str, Any] | ICPProfile | None) -> str:
+    """Return deterministic SHA-256 short digest for an ICP profile definition."""
+    if not profile:
+        return "default"
+    data = profile.model_dump() if isinstance(profile, ICPProfile) else dict(profile)
+    # Exclude volatile display-only timestamps if present
+    normalized = {
+        "icp_name": data.get("icp_name", ""),
+        "industry_category": data.get("industry_category", ""),
+        "target_cities": sorted(str(x).lower() for x in (data.get("target_cities") or [])),
+        "target_offerings": sorted(str(x).lower() for x in (data.get("target_offerings") or [])),
+        "required_signals": sorted(str(x).lower() for x in (data.get("required_signals") or [])),
+        "exclusion_signals": sorted(str(x).lower() for x in (data.get("exclusion_signals") or [])),
+        "criteria_weights": data.get("criteria_weights") or dict(CRITERIA_WEIGHTS),
+    }
+    raw = json.dumps(normalized, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def resolve_icp_profile(
+    company: str = "",
+    website: str = "",
+    industry: str = "",
+    city: str = "",
+    icp_override: dict[str, Any] | None = None,
+) -> tuple[ICPProfile, list[SignalRule], dict[str, int]]:
+    """Resolve effective ICPProfile, SignalRules, and 100-pt criteria weights for a campaign/run."""
+    override = dict(icp_override or {})
+    if is_sarvam_target(company, website) and not override.get("required_signals") and not override.get("criteria_weights"):
+        prof = ICPProfile(
+            icp_id="sarvam_hypothetical_v1",
+            icp_name=ICP_NAME,
+            description=ICP_DESCRIPTION,
+            industry_category=industry or "Enterprise AI",
+            target_cities=[city] if city else [],
+            target_offerings=list(ICP_CAPABILITIES),
+            criteria_weights=dict(CRITERIA_WEIGHTS),
+        )
+        return prof, list(RULES), dict(CRITERIA_WEIGHTS)
+
+    eff_industry = (override.get("industry_category") or industry or "B2B Services").strip()
+    ind_cfg = get_industry_config(eff_industry) if eff_industry else {}
+    target_cities = list(override.get("target_cities") or ([city.strip()] if city and city.strip() else []))
+    target_offerings = list(
+        override.get("target_offerings")
+        or ind_cfg.get("service_terms", [])[:6]
+        or GENERAL_ICP_CAPABILITIES
+    )
+    required_signals = [str(s).strip() for s in (override.get("required_signals") or []) if str(s).strip()]
+    exclusion_signals = [str(s).strip() for s in (override.get("exclusion_signals") or []) if str(s).strip()]
+
+    # Validate custom criteria weights if provided and summing to 100; otherwise use CRITERIA_WEIGHTS
+    raw_weights = override.get("criteria_weights") or {}
+    weights = dict(CRITERIA_WEIGHTS)
+    if (
+        isinstance(raw_weights, dict)
+        and set(raw_weights.keys()) == set(CRITERIA_WEIGHTS.keys())
+        and all(isinstance(v, (int, float)) and v >= 0 for v in raw_weights.values())
+        and round(sum(raw_weights.values())) == 100
+    ):
+        weights = {k: int(raw_weights[k]) for k in CRITERIA_WEIGHTS}
+
+    icp_name = (
+        override.get("icp_name")
+        or (f"{eff_industry} Campaign ICP (hypothetical, configurable)" if industry else GENERAL_ICP_NAME)
+    )
+    icp_desc = override.get("description") or GENERAL_ICP_DESCRIPTION
+    icp_id = (override.get("icp_id") or "").strip() or (
+        f"camp_{re.sub(r'[^a-z0-9]+', '_', eff_industry.lower()).strip('_') or 'b2b'}"
+    )
+
+    profile = ICPProfile(
+        icp_id=icp_id,
+        icp_name=icp_name,
+        description=icp_desc,
+        industry_category=eff_industry,
+        target_cities=target_cities,
+        target_offerings=target_offerings,
+        required_signals=required_signals,
+        exclusion_signals=exclusion_signals,
+        criteria_weights=weights,
+    )
+
+    dynamic_rules: list[SignalRule] = list(GENERAL_RULES)
+    for idx, sig in enumerate(required_signals[:6], start=1):
+        pat = re.escape(sig)
+        dynamic_rules.append(
+            SignalRule(
+                f"C{idx}",
+                "opportunity",
+                f"Campaign ICP signal matched: {sig}",
+                target_offerings[0] if target_offerings else eff_industry,
+                "MODERATE",
+                (pat,),
+                f"Campaign ICP targets companies demonstrating '{sig}'; retrieved facts reference this signal, which suggests potential alignment.",
+                f"Mention of '{sig}' in public copy does not prove active budget or vendor need.",
+            )
+        )
+    return profile, dynamic_rules, weights
 

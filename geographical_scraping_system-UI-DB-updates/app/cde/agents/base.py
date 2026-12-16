@@ -25,6 +25,10 @@ class AgentContext:
     city: str = ""
     industry: str = ""
     company_id: str = ""
+    campaign_id: str = ""
+    icp_id: str = ""
+    icp_profile: dict = field(default_factory=dict)
+    tenant_id: str = "default"
 
 
 class WorkingAgent(ABC):

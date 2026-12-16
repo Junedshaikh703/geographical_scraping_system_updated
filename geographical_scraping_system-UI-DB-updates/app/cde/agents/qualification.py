@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from ..icp import CRITERIA_WEIGHTS, GENERAL_ICP_NAME, ICP_NAME, is_sarvam_target, tier_for
+from ..icp import CRITERIA_WEIGHTS, GENERAL_ICP_NAME, ICP_NAME, is_sarvam_target, resolve_icp_profile, tier_for
 from ..schemas import Claim, ClaimKind, CriterionScore, Issue, QualificationOutput
 from .base import AgentContext, ReviewAgent, WorkingAgent
 
@@ -90,12 +90,27 @@ def _claims(ctx: AgentContext) -> dict[str, Claim]:
     return out
 
 
+def _criterion_status(score: float, basis: list[str], had_facts: bool) -> str:
+    if score >= 3.5 and basis:
+        return "MET"
+    if score >= 1.5:
+        return "PARTIAL"
+    if basis:
+        return "UNMET"
+    return "UNKNOWN"
+
+
 def _score_with_rubric(
     ctx: AgentContext,
     rubric: dict[str, list[tuple[float, str, str]]],
     penalties: list[tuple[float, str, str]],
     sarvam: bool = True,
+    weights: dict[str, int] | None = None,
+    dynamic_industry_pats: list[tuple[float, str, str]] | None = None,
+    dynamic_geo_pats: list[tuple[float, str, str]] | None = None,
+    exclusion_signals: list[str] | None = None,
 ) -> tuple[list[CriterionScore], dict[str, Claim], bool]:
+    w = weights or CRITERIA_WEIGHTS
     claims = _claims(ctx)
     facts = [c for c in sorted(claims.values(), key=lambda c: c.id) if c.kind == ClaimKind.FACT]
 
@@ -105,18 +120,26 @@ def _score_with_rubric(
     crit: list[CriterionScore] = []
     for name in ("industry_fit", "business_fit", "technical_fit"):
         pts, basis, why = 0.0, [], []
-        for p, pat, label in rubric[name]:
+        entries = list(rubric[name])
+        if name == "industry_fit" and dynamic_industry_pats:
+            entries = list(dynamic_industry_pats) + entries
+        elif name == "business_fit" and dynamic_geo_pats:
+            entries = list(dynamic_geo_pats) + entries
+        for p, pat, label in entries:
             cid = match(pat)
             if cid:
                 pts += p
                 basis.append(cid)
                 why.append(f"+{p:g} {label}")
+        sc = min(5.0, pts)
+        ub = list(dict.fromkeys(basis))
         crit.append(CriterionScore(
             name=name,
-            weight=CRITERIA_WEIGHTS[name],
-            score=min(5.0, pts),
+            weight=w[name],
+            score=sc,
+            status=_criterion_status(sc, ub, bool(facts)),
             rationale="; ".join(why) or "No supporting evidence found.",
-            basis_claim_ids=list(dict.fromkeys(basis)),
+            basis_claim_ids=ub,
         ))
 
     opps = ctx.prior.get("research", {}).get("opportunities", [])
@@ -127,8 +150,9 @@ def _score_with_rubric(
     basis = sorted({b for o in opps for b in o["basis_claim_ids"]})
     crit.append(CriterionScore(
         name="use_case_fit",
-        weight=CRITERIA_WEIGHTS["use_case_fit"],
+        weight=w["use_case_fit"],
         score=uc,
+        status=_criterion_status(uc, basis, bool(facts)),
         rationale=f"{len(opps)} inferred opportunities worth {raw:g} pts; capped at {cap:g} because " +
                   ("explicit vendor-demand evidence exists." if explicit else f"no retrieved source states that {ctx.company} is seeking a vendor or procuring these capabilities (all opportunities are inferences)."),
         basis_claim_ids=basis,
@@ -141,12 +165,15 @@ def _score_with_rubric(
             pts += p
             basis.append(cid)
             why.append(f"+{p:g} {label}")
+    sc = min(5.0, pts)
+    ub = list(dict.fromkeys(basis))
     crit.append(CriterionScore(
         name="commercial_relevance",
-        weight=CRITERIA_WEIGHTS["commercial_relevance"],
-        score=min(5.0, pts),
+        weight=w["commercial_relevance"],
+        score=sc,
+        status=_criterion_status(sc, ub, bool(facts)),
         rationale="; ".join(why) or "No supporting evidence found.",
-        basis_claim_ids=list(dict.fromkeys(basis)),
+        basis_claim_ids=ub,
     ))
 
     pen, basis, why = 0.0, [], []
@@ -156,6 +183,12 @@ def _score_with_rubric(
             pen += p
             basis.append(cid)
             why.append(f"-{p:g} {label}")
+    for excl in (exclusion_signals or []):
+        cid = match(rf"\b{re.escape(excl)}\b")
+        if cid:
+            pen += 1.5
+            basis.append(cid)
+            why.append(f"-1.5 campaign exclusion signal ({excl})")
 
     if sarvam:
         headroom_score = max(0.0, 5.0 - pen)
@@ -176,20 +209,51 @@ def _score_with_rubric(
         headroom_score = max(0.0, min(5.0, base_headroom - pen))
         headroom_rationale = f"Baseline {base_headroom:g}; " + "; ".join(why)
 
+    ub = list(dict.fromkeys(basis))
     crit.append(CriterionScore(
         name="buy_vs_build_headroom",
-        weight=CRITERIA_WEIGHTS["buy_vs_build_headroom"],
+        weight=w["buy_vs_build_headroom"],
         score=headroom_score,
+        status=_criterion_status(headroom_score, ub, bool(facts)),
         rationale=headroom_rationale,
-        basis_claim_ids=list(dict.fromkeys(basis)),
+        basis_claim_ids=ub,
     ))
     return crit, claims, explicit
 
 
 def score_icp(ctx: AgentContext) -> tuple[list[CriterionScore], dict[str, Claim], bool]:
-    if is_sarvam_target(ctx.company, ctx.website):
-        return _score_with_rubric(ctx, RUBRIC, BUILD_PENALTIES, sarvam=True)
-    return _score_with_rubric(ctx, GENERAL_RUBRIC, GENERAL_BUILD_PENALTIES, sarvam=False)
+    profile, _, weights = resolve_icp_profile(
+        company=ctx.company,
+        website=ctx.website,
+        industry=ctx.industry,
+        city=ctx.city,
+        icp_override=ctx.icp_profile or None,
+    )
+    if is_sarvam_target(ctx.company, ctx.website) and not (ctx.icp_profile or {}).get("criteria_weights"):
+        return _score_with_rubric(ctx, RUBRIC, BUILD_PENALTIES, sarvam=True, weights=weights)
+
+    dyn_ind: list[tuple[float, str, str]] = []
+    if profile.industry_category and profile.industry_category.lower() not in ("general b2b", "b2b services"):
+        dyn_ind.append((2.0, re.escape(profile.industry_category), f"matches campaign target vertical ({profile.industry_category})"))
+    for tok in (profile.required_signals or [])[:4]:
+        dyn_ind.append((1.0, re.escape(tok), f"campaign ICP signal ({tok})"))
+
+    dyn_geo: list[tuple[float, str, str]] = []
+    if profile.target_cities:
+        city_pat = "|".join(re.escape(c) for c in profile.target_cities if c.strip())
+        if city_pat:
+            dyn_geo.append((1.5, rf"\b(?:{city_pat})\b", f"matches campaign geography ({', '.join(profile.target_cities[:3])})"))
+
+    return _score_with_rubric(
+        ctx,
+        GENERAL_RUBRIC,
+        GENERAL_BUILD_PENALTIES,
+        sarvam=False,
+        weights=weights,
+        dynamic_industry_pats=dyn_ind,
+        dynamic_geo_pats=dyn_geo,
+        exclusion_signals=profile.exclusion_signals,
+    )
 
 
 def total(crit: list[CriterionScore]) -> float:
@@ -210,7 +274,8 @@ class QualificationAgent(WorkingAgent):
             gaps.append(f"No retrieved source shows {ctx.company} seeking external vendors for any ICP capability.")
         unc = [f for f in ctx.prior.get("research", {}).get("flags", [])] or ["None flagged by research."]
         unc.append("Score rests on public-web evidence only; internal priorities, budgets and procurement processes are unknown.")
-        icp_label = ICP_NAME if sarvam else GENERAL_ICP_NAME
+        profile, _, _ = resolve_icp_profile(ctx.company, ctx.website, ctx.industry, ctx.city, ctx.icp_profile or None)
+        icp_label = ICP_NAME if sarvam else profile.icp_name
         seller_label = "HypotheticalCo's" if sarvam else "the hypothetical ICP's"
         return QualificationOutput(
             icp_name=icp_label, criteria=crit, total_score=t, tier=tier_for(t), fit_gaps=gaps, uncertainties=unc,
@@ -222,15 +287,18 @@ class QualificationReviewAgent(ReviewAgent):
     name, stage = "qualification_review_agent", "qualification"
 
     def check(self, ctx: AgentContext, out: QualificationOutput):
+        _, _, expected_weights = resolve_icp_profile(
+            ctx.company, ctx.website, ctx.industry, ctx.city, ctx.icp_profile or None
+        )
         issues, passed = [], []
         by = {c.name: c for c in out.criteria}
-        if set(by) != set(CRITERIA_WEIGHTS) or len(by) != len(out.criteria):
-            issues.append(Issue(code="CRITERIA_MISMATCH", severity="critical", message=f"Criteria {sorted(by)} differ from the ICP definition {sorted(CRITERIA_WEIGHTS)}."))
+        if set(by) != set(expected_weights) or len(by) != len(out.criteria):
+            issues.append(Issue(code="CRITERIA_MISMATCH", severity="critical", message=f"Criteria {sorted(by)} differ from the ICP definition {sorted(expected_weights)}."))
         else:
             passed.append("criteria_match_icp")
         for c in out.criteria:
-            if c.name in CRITERIA_WEIGHTS and c.weight != CRITERIA_WEIGHTS[c.name]:
-                issues.append(Issue(code="WEIGHT_TAMPERED", severity="critical", message=f"{c.name}: weight {c.weight} != ICP weight {CRITERIA_WEIGHTS[c.name]}."))
+            if c.name in expected_weights and c.weight != expected_weights[c.name]:
+                issues.append(Issue(code="WEIGHT_TAMPERED", severity="critical", message=f"{c.name}: weight {c.weight} != ICP weight {expected_weights[c.name]}."))
         calc = total(out.criteria)
         if abs(calc - out.total_score) > 0.05:
             issues.append(Issue(code="ARITHMETIC_ERROR", severity="critical", message=f"Reported total {out.total_score} != recomputed {calc}."))

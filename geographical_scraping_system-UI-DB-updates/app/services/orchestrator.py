@@ -24,6 +24,7 @@ from app.services.location_verifier import verify_location
 from app.services.persistence import (
     create_research_run,
     get_latest_checkpoint,
+    link_campaign_companies,
     save_checkpoint,
     save_companies_batch,
     save_company,
@@ -52,6 +53,9 @@ def execute_autonomous_run(
     stop_event: Optional[Any] = None,
     webhook_url: Optional[str] = None,
     batch_size: int = 10,
+    campaign_id: Optional[str] = None,
+    icp_id: str = "",
+    tenant_id: str = "default",
 ) -> dict[str, Any]:
     """Execute end-to-end autonomous business discovery, crawling, extraction, and verification."""
     start_time = time.monotonic()
@@ -73,8 +77,11 @@ def execute_autonomous_run(
             state=clean_state,
             country=clean_country,
             phone_required=phone_required,
+            campaign_id=campaign_id,
             webhook_url=webhook_url,
             batch_size=batch_size,
+            icp_id=icp_id,
+            tenant_id=tenant_id,
         )
 
     # 1. Initialize or load run state
@@ -546,24 +553,19 @@ def execute_autonomous_run(
 
     final_leads = canonical_leads[:limit]
 
-    # Only persist directly in standalone runs; campaign shards are persisted after global deduplication
+    # Preserve canonical company & CDE records across runs (upsert via ON CONFLICT)
     if trigger_type != "campaign_shard":
-        is_unit_mock = any(d in str(l.get("website", "")) for l in final_leads for d in ("example.", "agency1.in"))
-        if final_leads and not is_unit_mock:
-            conn_sync = None
-            try:
-                conn_sync = sqlite3.connect(DATABASE_PATH)
-                with conn_sync:
-                    conn_sync.execute(
-                        "DELETE FROM companies WHERE LOWER(city) = LOWER(?) AND LOWER(industry_category) = LOWER(?)",
-                        (clean_city, clean_category),
-                    )
-            except Exception:
-                pass
-            finally:
-                if conn_sync is not None:
-                    conn_sync.close()
+        for lead in final_leads:
+            if tenant_id:
+                lead.setdefault("tenant_id", tenant_id)
         save_companies_batch(final_leads)
+        link_campaign_companies(
+            campaign_id=campaign_id or run_id,
+            leads=final_leads,
+            run_id=run_id,
+            icp_id=icp_id,
+            tenant_id=tenant_id,
+        )
 
     # 7. Stage 10: Structured Export
     clean_city_slug = clean_city.lower().replace(" ", "_")
@@ -665,6 +667,8 @@ def execute_multi_locality_campaign(
     stop_event: Optional[threading.Event] = None,
     webhook_url: Optional[str] = None,
     batch_size: int = 10,
+    icp_id: str = "",
+    tenant_id: str = "default",
 ) -> dict[str, Any]:
     """
     Cumulative Strategy (A + B): Multi-Locality Sharded Autonomous Campaign.
@@ -897,26 +901,20 @@ def execute_multi_locality_campaign(
     final_leads = canonical_leads[:target_limit]
     phone_leads = [lead for lead in final_leads if bool(lead.get("phone"))]
 
-    # Synchronize city database records to match the deduplicated final_leads pool (preventing stale/over-limit mismatch)
+    # Non-destructive canonical upsert preserving existing cde_run_id/bda_status & associating campaign links
     was_cancelled = bool(stop_event and stop_event.is_set())
-    is_mock_test = is_example_mock or was_cancelled or not all_raw_leads
-    if final_leads and not is_mock_test:
-        conn = None
-        try:
-            conn = sqlite3.connect(DATABASE_PATH)
-            with conn:
-                conn.execute(
-                    "DELETE FROM companies WHERE LOWER(city) = LOWER(?) AND LOWER(industry_category) = LOWER(?)",
-                    (clean_city, clean_category),
-                )
-        except Exception:
-            pass
-        finally:
-            if conn is not None:
-                conn.close()
+    if final_leads and not is_example_mock and not was_cancelled:
+        for lead in final_leads:
+            if tenant_id:
+                lead.setdefault("tenant_id", tenant_id)
         save_companies_batch(final_leads)
-    elif final_leads and not is_example_mock and not was_cancelled:
-        save_companies_batch(final_leads)
+        link_campaign_companies(
+            campaign_id=campaign_id,
+            leads=final_leads,
+            run_id=campaign_id,
+            icp_id=icp_id,
+            tenant_id=tenant_id,
+        )
 
     # Master Exports
     clean_city_slug = clean_city.lower().replace(" ", "_")

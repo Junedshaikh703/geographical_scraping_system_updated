@@ -18,11 +18,19 @@ from app.cde.schemas import BDADecision, STAGES
 from app.cde.store import Store
 from app.cde.supervisor import Engine
 from app.services.persistence import (
+    find_recent_cde_run,
+    get_campaign_companies,
     get_company_by_id,
+    get_company_evidence,
     init_db,
+    link_campaign_companies,
     list_crm_export_logs,
+    reset_city_scrape_state,
+    save_campaign_icp,
+    save_companies_batch,
     save_company,
     save_crm_destination,
+    update_company_cde_status,
 )
 
 
@@ -365,6 +373,383 @@ class TestCDEIntegration(unittest.TestCase):
             self.assertEqual(res["cde_runs_triggered"][0]["status"], "AWAITING_BDA")
         finally:
             app.state.cde_engine = orig_engine
+
+    def test_06_non_destructive_rescrape_and_multi_campaign_linkage(self):
+        cid = save_company(
+            {
+                "company_name": "Acme Digital",
+                "industry_category": "Digital Marketing",
+                "city": "Mumbai",
+                "website": "https://www.acmedigital.in",
+                "phone": "+919820112233",
+                "lead_quality_score": 82,
+                "score_reason": "mobile +20; hq +15",
+                "evidence_items": [
+                    {
+                        "field_name": "office",
+                        "field_value": "Mumbai HQ",
+                        "source_url": "https://www.acmedigital.in/contact",
+                        "evidence_excerpt": "Mumbai headquarters at Andheri West.",
+                    }
+                ],
+            },
+            db_path=self.db_path,
+        )
+        update_company_cde_status(
+            company_id=cid,
+            run_id="approved_run_1",
+            bda_status="APPROVED_BY_BDA",
+            score=78.5,
+            tier="HIGH_PRIORITY",
+            contact_person="Aarav Mehta",
+            contact_role="CEO",
+            db_path=self.db_path,
+        )
+
+        # Default reset preserves canonical companies & evidence
+        reset_city_scrape_state("Mumbai", db_path=self.db_path)
+        before_comp = get_company_by_id(cid, db_path=self.db_path)
+        self.assertIsNotNone(before_comp)
+        self.assertEqual(before_comp["cde_run_id"], "approved_run_1")
+        self.assertEqual(before_comp["bda_status"], "APPROVED_BY_BDA")
+        self.assertEqual(before_comp["priority_band"], "P1_IMMEDIATE")
+
+        # Re-scrape upsert preserves approved CDE state and avoids duplicating evidence
+        save_companies_batch(
+            [
+                {
+                    "company_name": "Acme Digital",
+                    "industry_category": "Digital Marketing",
+                    "city": "Mumbai",
+                    "website": "https://www.acmedigital.in",
+                    "phone": "+919820112233",
+                    "lead_quality_score": 88,
+                    "evidence_items": [
+                        {
+                            "field_name": "office",
+                            "field_value": "Mumbai HQ",
+                            "source_url": "https://www.acmedigital.in/contact",
+                            "evidence_excerpt": "Mumbai headquarters at Andheri West.",
+                        }
+                    ],
+                }
+            ],
+            db_path=self.db_path,
+        )
+        after_comp = get_company_by_id(cid, db_path=self.db_path)
+        self.assertEqual(after_comp["company_id"], cid)
+        self.assertEqual(after_comp["cde_run_id"], "approved_run_1")
+        self.assertEqual(after_comp["bda_status"], "APPROVED_BY_BDA")
+        self.assertEqual(len(get_company_evidence(cid, db_path=self.db_path)), 1)
+
+        # Failed retry never overwrites existing approved CDE status
+        update_company_cde_status(
+            company_id=cid,
+            run_id="failed_retry_99",
+            bda_status="FAILED",
+            score=None,
+            db_path=self.db_path,
+        )
+        still_ok = get_company_by_id(cid, db_path=self.db_path)
+        self.assertEqual(still_ok["cde_run_id"], "approved_run_1")
+        self.assertEqual(still_ok["bda_status"], "APPROVED_BY_BDA")
+
+        # Two distinct campaigns can reference the same canonical company
+        link_campaign_companies("camp_alpha", [after_comp], db_path=self.db_path)
+        link_campaign_companies("camp_beta", [after_comp], db_path=self.db_path)
+        self.assertEqual(len(get_campaign_companies("camp_alpha", db_path=self.db_path)), 1)
+        self.assertEqual(len(get_campaign_companies("camp_beta", db_path=self.db_path)), 1)
+
+    def test_07_campaign_icp_and_unified_prioritization(self):
+        from app.cde.api import create_app
+        from app.cde.prioritization import compute_unified_priority
+
+        # Check conflict & review governance caps
+        unres = compute_unified_priority(80, None, "", "")
+        self.assertEqual(unres["priority_band"], "UNRESEARCHED")
+        rev = compute_unified_priority(90, 88, "HIGH_PRIORITY", "AWAITING_BDA", open_conflicts_count=1)
+        self.assertEqual(rev["priority_band"], "REVIEW_REQUIRED")
+        self.assertLessEqual(rev["unified_priority_score"], 69.9)
+        rej = compute_unified_priority(95, 90, "HIGH_PRIORITY", "REJECTED_BY_BDA")
+        self.assertEqual(rej["priority_band"], "REJECTED")
+        self.assertEqual(rej["unified_priority_score"], 0.0)
+
+        cid = save_company(
+            {
+                "company_name": "Acme Digital",
+                "industry_category": "Digital Marketing",
+                "city": "Mumbai",
+                "website": "https://www.acmedigital.in",
+                "phone": "+919820112233",
+                "lead_quality_score": 82,
+            },
+            db_path=self.db_path,
+        )
+        settings = Settings(
+            research_provider="dakini_crawler",
+            llm_provider="none",
+            database_url=f"sqlite:///{Path(self.db_path).as_posix()}",
+            dakini_db_path=self.db_path,
+            runs_dir=str(self.tmp_path / "cde_runs"),
+        )
+        store = Store(settings.database_url, settings.runs_dir)
+        self._stores.append(store)
+        engine = Engine(settings, store)
+        client = TestClient(create_app(engine))
+
+        icp_res = client.post(
+            "/icps",
+            json={
+                "icp_name": "Mumbai Performance Agencies ICP (hypothetical)",
+                "industry_category": "Digital Marketing",
+                "target_cities": ["Mumbai"],
+                "required_signals": ["Performance Marketing", "Marketing Automation"],
+                "exclusion_signals": ["internship academy"],
+            },
+        )
+        self.assertEqual(icp_res.status_code, 200)
+        icp_id = icp_res.json()["icp_id"]
+        self.assertTrue(any(r["icp_id"] == icp_id for r in client.get("/icps").json()))
+
+        with patch("app.cde.research_providers.crawl_website", side_effect=_mock_crawl_success):
+            run_res = client.post(
+                "/runs",
+                json={
+                    "company_id": cid,
+                    "company": "Acme Digital",
+                    "website": "https://www.acmedigital.in",
+                    "city": "Mumbai",
+                    "industry": "Digital Marketing",
+                    "icp_id": icp_id,
+                    "research_provider": "dakini_crawler",
+                },
+            )
+        self.assertEqual(run_res.status_code, 200)
+        body = run_res.json()
+        self.assertEqual(body["status"], "AWAITING_BDA")
+        self.assertEqual(body["icp_id"], icp_id)
+        self.assertIn(body["priority_band"], ("P1_IMMEDIATE", "P2_PROMISING"))
+
+        detail = client.get(f"/runs/{body['run_id']}/detail").json()
+        qual = detail["stages"]["qualification"]["approved_output"]
+        self.assertEqual(qual["icp_name"], "Mumbai Performance Agencies ICP (hypothetical)")
+        for crit in qual["criteria"]:
+            self.assertIn(crit["status"], ("MET", "PARTIAL", "UNMET", "UNKNOWN"))
+
+    def test_08_async_worker_duplicate_prevention_and_force_refresh(self):
+        from app.cde.api import create_app
+
+        cid = save_company(
+            {
+                "company_name": "Acme Digital",
+                "industry_category": "Digital Marketing",
+                "city": "Mumbai",
+                "website": "https://www.acmedigital.in",
+                "phone": "+919820112233",
+                "lead_quality_score": 80,
+            },
+            db_path=self.db_path,
+        )
+        settings = Settings(
+            research_provider="dakini_crawler",
+            llm_provider="none",
+            database_url=f"sqlite:///{Path(self.db_path).as_posix()}",
+            dakini_db_path=self.db_path,
+            runs_dir=str(self.tmp_path / "cde_runs"),
+        )
+        store = Store(settings.database_url, settings.runs_dir)
+        self._stores.append(store)
+        engine = Engine(settings, store)
+        client = TestClient(create_app(engine))
+
+        with patch("app.cde.research_providers.crawl_website", side_effect=_mock_crawl_success):
+            r1 = client.post(
+                "/runs",
+                json={
+                    "company_id": cid,
+                    "company": "Acme Digital",
+                    "website": "https://www.acmedigital.in",
+                    "city": "Mumbai",
+                    "industry": "Digital Marketing",
+                    "research_provider": "dakini_crawler",
+                    "async_mode": True,
+                },
+            )
+            self.assertEqual(r1.status_code, 200)
+            run_id1 = r1.json()["run_id"]
+            self.assertFalse(r1.json()["deduplicated"])
+            done_wf = engine.wait_for_run(run_id1, timeout=15.0)
+            self.assertEqual(done_wf.status, "AWAITING_BDA")
+
+            trace_types = {e["type"] for e in client.get(f"/runs/{run_id1}/trace").json()}
+            self.assertIn("RUN_QUEUED", trace_types)
+
+            # Second request without force_refresh reuses run_id1
+            r2 = client.post(
+                "/runs",
+                json={
+                    "company_id": cid,
+                    "company": "Acme Digital",
+                    "website": "https://www.acmedigital.in",
+                    "city": "Mumbai",
+                    "industry": "Digital Marketing",
+                    "research_provider": "dakini_crawler",
+                },
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.json()["run_id"], run_id1)
+            self.assertTrue(r2.json()["deduplicated"])
+
+            # force_refresh starts a distinct new run
+            r3 = client.post(
+                "/runs",
+                json={
+                    "company_id": cid,
+                    "company": "Acme Digital",
+                    "website": "https://www.acmedigital.in",
+                    "city": "Mumbai",
+                    "industry": "Digital Marketing",
+                    "research_provider": "dakini_crawler",
+                    "force_refresh": True,
+                },
+            )
+            self.assertEqual(r3.status_code, 200)
+            self.assertNotEqual(r3.json()["run_id"], run_id1)
+            self.assertFalse(r3.json()["deduplicated"])
+            self.assertEqual(find_recent_cde_run(company_id=cid, db_path=self.db_path), r3.json()["run_id"])
+        engine._executor.shutdown(wait=True)
+
+    def test_09_gemini_research_synthesis_and_token_telemetry(self):
+        import re
+        from app.cde.api import create_app
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            sys_txt = body.get("systemInstruction", {}).get("parts", [{}])[0].get("text", "")
+            user_txt = body.get("contents", [{}])[0].get("parts", [{}])[0].get("text", "")
+            if "unsupported" in sys_txt.lower():
+                ans = json.dumps({"unsupported": []})
+            else:
+                m = re.search(r"\[(C-[A-Za-z0-9-]+)\]", user_txt)
+                cid_ref = m.group(1) if m else "C-D1-00-company_background"
+                ans = json.dumps({
+                    "opportunities": [
+                        {
+                            "title": "Automated campaign attribution analytics",
+                            "icp_capability": "Digital marketing & analytics infrastructure",
+                            "fit": "MODERATE",
+                            "rationale": "Public pages suggest Acme Digital may benefit from cross-city analytics pipelines.",
+                            "basis_claim_ids": [cid_ref],
+                            "counter_considerations": "Agency may rely on native platform dashboards.",
+                        }
+                    ]
+                })
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [{"content": {"parts": [{"text": ans}]}}],
+                    "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 20},
+                },
+            )
+
+        gemini = GeminiProvider("fake-key-xyz", transport=httpx.MockTransport(handler))
+        settings = Settings(
+            research_provider="dakini_crawler",
+            llm_provider="gemini",
+            price_in_per_mtok=0.1,
+            price_out_per_mtok=0.4,
+            database_url=f"sqlite:///{Path(self.db_path).as_posix()}",
+            dakini_db_path=self.db_path,
+            runs_dir=str(self.tmp_path / "cde_runs"),
+        )
+        store = Store(settings.database_url, settings.runs_dir)
+        self._stores.append(store)
+        engine = Engine(settings, store, llm=gemini)
+        client = TestClient(create_app(engine))
+
+        with patch("app.cde.research_providers.crawl_website", side_effect=_mock_crawl_success):
+            wf = engine.start(
+                company="Acme Digital",
+                website="https://www.acmedigital.in",
+                city="Mumbai",
+                industry="Digital Marketing",
+                research_provider="dakini_crawler",
+            )
+        self.assertEqual(wf.status, "AWAITING_BDA")
+        self.assertGreater(wf.llm_calls, 0)
+        self.assertGreater(wf.llm_input_tokens, 0)
+        opps = wf.stages["research"].approved_output["opportunities"]
+        self.assertTrue(any(o["id"].startswith("OPP-LLM") for o in opps))
+        m = client.get(f"/runs/{wf.run_id}/metrics").json()
+        self.assertGreater(m["tokens_and_cost"]["llm_calls"], 0)
+        self.assertGreater(m["tokens_and_cost"]["estimated_cost_usd"], 0)
+
+    def test_10_exporter_and_tenant_isolation(self):
+        from app.cde.api import create_app
+        from app.services.exporter import export_csv
+
+        save_company(
+            {
+                "company_name": "Tenant A Co",
+                "industry_category": "Software Development",
+                "city": "Pune",
+                "website": "https://www.tenanta.example.in",
+                "phone": "+919811122233",
+                "lead_quality_score": 76,
+                "tenant_id": "tenant_a",
+            },
+            db_path=self.db_path,
+        )
+        save_company(
+            {
+                "company_name": "Tenant B Co",
+                "industry_category": "Healthcare",
+                "city": "Pune",
+                "website": "https://www.tenantb.example.in",
+                "phone": "+919844455566",
+                "lead_quality_score": 81,
+                "tenant_id": "tenant_b",
+            },
+            db_path=self.db_path,
+        )
+        settings = Settings(
+            research_provider="dakini_crawler",
+            llm_provider="none",
+            database_url=f"sqlite:///{Path(self.db_path).as_posix()}",
+            dakini_db_path=self.db_path,
+            runs_dir=str(self.tmp_path / "cde_runs"),
+        )
+        store = Store(settings.database_url, settings.runs_dir)
+        self._stores.append(store)
+        client = TestClient(create_app(Engine(settings, store)))
+
+        ta = client.get("/companies?tenant_id=tenant_a").json()
+        tb = client.get("/companies?tenant_id=tenant_b").json()
+        self.assertEqual([c["company_name"] for c in ta], ["Tenant A Co"])
+        self.assertEqual([c["company_name"] for c in tb], ["Tenant B Co"])
+
+        out_csv = export_csv(
+            [
+                {
+                    "company_name": "Tenant A Co",
+                    "lead_quality_score": 76,
+                    "cde_score": 72.5,
+                    "cde_tier": "MEDIUM_QUALIFIED_WITH_CAVEATS",
+                    "bda_status": "AWAITING_BDA",
+                    "unified_priority_score": 73.73,
+                    "priority_band": "P1_IMMEDIATE",
+                    "priority_reason": "P1 test",
+                    "cde_run_id": "run123",
+                }
+            ],
+            "test_unified_export.csv",
+        )
+        try:
+            content = Path(out_csv).read_text(encoding="utf-8-sig")
+            self.assertIn("unified_priority_score", content)
+            self.assertIn("P1_IMMEDIATE", content)
+        finally:
+            Path(out_csv).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

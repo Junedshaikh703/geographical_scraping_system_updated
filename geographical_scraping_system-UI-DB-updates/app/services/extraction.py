@@ -387,7 +387,7 @@ def _extract_with_ai(
         f"WEBSITE CONTENT:\n{website_content}"
     )
 
-    model_name = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL or "gemini-2.0-flash").strip()
+    model_name = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL or "gemini-3.8-flash").strip()
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
 
     payload = {
@@ -406,7 +406,8 @@ def _extract_with_ai(
             timeout=AI_EXTRACTION_TIMEOUT_SECONDS,
         )
         if not resp.ok:
-            _FAILED_GEMINI_KEYS.add(api_key)
+            if resp.status_code in (400, 401, 403, 404):
+                _FAILED_GEMINI_KEYS.add(api_key)
             return None
 
         resp_json = resp.json()

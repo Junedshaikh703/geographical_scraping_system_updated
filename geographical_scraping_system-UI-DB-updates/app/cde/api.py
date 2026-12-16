@@ -11,7 +11,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.services.persistence import list_companies_for_cde
+from app.services.persistence import (
+    get_campaign_icp,
+    list_campaign_icps,
+    list_companies_for_cde,
+    save_campaign_icp,
+)
 
 from .config import Settings
 from .evidence import SourceUnavailable
@@ -41,6 +46,12 @@ class StartRequest(BaseModel):
     city: str = ""
     industry: str = ""
     research_provider: str = ""
+    campaign_id: str = ""
+    icp_id: str = ""
+    icp_profile: dict[str, Any] | None = None
+    tenant_id: str = "default"
+    async_mode: bool = False
+    force_refresh: bool = False
 
 
 class BatchStartRequest(BaseModel):
@@ -49,6 +60,27 @@ class BatchStartRequest(BaseModel):
     limit: int = Field(default=3, ge=1, le=20)
     company_ids: list[str] = Field(default_factory=list)
     instruction: str = ""
+    campaign_id: str = ""
+    icp_id: str = ""
+    icp_profile: dict[str, Any] | None = None
+    tenant_id: str = "default"
+    async_mode: bool = False
+    force_refresh: bool = False
+
+
+class CampaignICPCreate(BaseModel):
+    icp_id: str = ""
+    campaign_id: str = ""
+    icp_name: str
+    description: str = ""
+    industry_category: str = ""
+    target_cities: list[str] = Field(default_factory=list)
+    target_localities: list[str] = Field(default_factory=list)
+    target_offerings: list[str] = Field(default_factory=list)
+    required_signals: list[str] = Field(default_factory=list)
+    exclusion_signals: list[str] = Field(default_factory=list)
+    criteria_weights: dict[str, int] = Field(default_factory=dict)
+    tenant_id: str = "default"
 
 
 class DecisionRequest(BaseModel):
@@ -72,6 +104,10 @@ def _run_summary(wf: WorkflowState) -> dict[str, Any]:
         "city": wf.city,
         "industry": wf.industry,
         "research_provider": wf.research_provider,
+        "campaign_id": wf.campaign_id,
+        "icp_id": wf.icp_id,
+        "icp_hash": wf.icp_hash,
+        "tenant_id": wf.tenant_id,
         "instruction": wf.instruction,
         "status": wf.status,
         "current_stage": wf.current_stage,
@@ -80,9 +116,16 @@ def _run_summary(wf: WorkflowState) -> dict[str, Any]:
         "total_stages": len(wf.stages),
         "reported_score": rep_out.get("reported_score") if rep_out else qual_out.get("total_score"),
         "reported_tier": rep_out.get("reported_tier") if rep_out else qual_out.get("tier"),
+        "unified_priority_score": wf.unified_priority_score,
+        "priority_band": wf.priority_band,
+        "llm_calls": wf.llm_calls,
+        "llm_input_tokens": wf.llm_input_tokens,
+        "llm_output_tokens": wf.llm_output_tokens,
+        "estimated_cost_usd": wf.estimated_cost_usd,
         "open_issues_count": len(wf.open_issues),
         "bda_cycles": wf.bda_cycles,
         "executed_actions": wf.executed_actions,
+        "deduplicated": getattr(wf, "_deduplicated", False),
     }
 
 
@@ -124,22 +167,47 @@ def build_cde_router(engine: Engine) -> APIRouter:
             "general_icp": {"name": GENERAL_ICP_NAME, "description": GENERAL_ICP_DESCRIPTION, "capabilities": GENERAL_ICP_CAPABILITIES},
         }
 
+    @router.get("/icps")
+    def list_icps(tenant_id: str = ""):
+        return list_campaign_icps(tenant_id=tenant_id, db_path=engine.settings.dakini_db_path)
+
+    @router.post("/icps")
+    def create_or_update_icp(req: CampaignICPCreate):
+        if req.criteria_weights:
+            if set(req.criteria_weights.keys()) != set(CRITERIA_WEIGHTS.keys()) or round(sum(req.criteria_weights.values())) != 100:
+                raise HTTPException(
+                    422,
+                    f"criteria_weights must contain {sorted(CRITERIA_WEIGHTS.keys())} summing to 100.",
+                )
+        return save_campaign_icp(req.model_dump(), db_path=engine.settings.dakini_db_path)
+
     @router.get("/companies")
     def list_scraped_companies(
         city: str = "",
         search: str = "",
+        campaign_id: str = "",
+        tenant_id: str = "",
         limit: int = Query(default=100, ge=1, le=500),
     ):
         return list_companies_for_cde(
             city=city,
             search=search,
+            campaign_id=campaign_id,
+            tenant_id=tenant_id,
             limit=limit,
             db_path=engine.settings.dakini_db_path,
         )
 
     @router.get("/runs")
-    def list_runs(company_id: str = ""):
-        return [_run_summary(wf) for wf in engine.db.list_runs(company_id=company_id or None)]
+    def list_runs(company_id: str = "", campaign_id: str = "", tenant_id: str = ""):
+        return [
+            _run_summary(wf)
+            for wf in engine.db.list_runs(
+                company_id=company_id or None,
+                campaign_id=campaign_id or None,
+                tenant_id=tenant_id or None,
+            )
+        ]
 
     @router.post("/runs")
     def start(req: StartRequest):
@@ -151,6 +219,12 @@ def build_cde_router(engine: Engine) -> APIRouter:
             city=req.city,
             industry=req.industry,
             research_provider=req.research_provider,
+            campaign_id=req.campaign_id,
+            icp_id=req.icp_id,
+            icp_profile=req.icp_profile,
+            tenant_id=req.tenant_id,
+            async_mode=req.async_mode,
+            force_refresh=req.force_refresh,
         )
         return _run_summary(wf)
 
@@ -160,7 +234,13 @@ def build_cde_router(engine: Engine) -> APIRouter:
             from app.services.persistence import get_company_by_id
             targets = [c for cid in req.company_ids if (c := get_company_by_id(cid, db_path=engine.settings.dakini_db_path))]
         else:
-            targets = list_companies_for_cde(city=req.city, limit=req.limit, db_path=engine.settings.dakini_db_path)
+            targets = list_companies_for_cde(
+                city=req.city,
+                campaign_id=req.campaign_id,
+                tenant_id=req.tenant_id,
+                limit=req.limit,
+                db_path=engine.settings.dakini_db_path,
+            )
 
         results = []
         for comp in targets[: req.limit]:
@@ -173,6 +253,12 @@ def build_cde_router(engine: Engine) -> APIRouter:
                 company_id=comp.get("company_id", ""),
                 city=comp.get("city", ""),
                 industry=comp.get("industry_category", ""),
+                campaign_id=req.campaign_id,
+                icp_id=req.icp_id,
+                icp_profile=req.icp_profile,
+                tenant_id=req.tenant_id,
+                async_mode=req.async_mode,
+                force_refresh=req.force_refresh,
             )
             results.append(_run_summary(wf))
         return {"count": len(results), "runs": results}

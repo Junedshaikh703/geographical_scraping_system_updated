@@ -224,6 +224,12 @@
             <input type="checkbox" id="runCdeTopN" />
             <span class="checkbox-text">🧠 Auto-run CDE Deep Discovery on top 3 qualified leads</span>
           </label>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <input id="icpRequiredSignals" type="text" placeholder="Optional ICP signals (e.g. SEO, cloud, ISO)"
+              style="padding: 5px 9px; font-size: 12px; border: 1px solid var(--border-light); border-radius: 6px; min-width: 220px;" />
+            <input id="icpExclusionSignals" type="text" placeholder="Exclude signals (optional)"
+              style="padding: 5px 9px; font-size: 12px; border: 1px solid var(--border-light); border-radius: 6px; min-width: 170px;" />
+          </div>
           <div style="font-size: 13px; color: var(--text-black); font-weight: 800;">
             ⚡ Parallel Multi-Threaded Crawler (Concurrency: 1-32)
           </div>

@@ -245,6 +245,15 @@ def main():
             ("Domain Policies", pol_h, pol_r),
             ("Research Runs", runs_h, runs_r),
         ])
+        try:
+            cde_h, cde_r = get_table_data(
+                conn,
+                "(SELECT run_id, company_id, company, website, city, industry, campaign_id, icp_id, status, reported_score, reported_tier, llm_tokens_in, llm_tokens_out, estimated_cost_usd, updated_at FROM cde_runs ORDER BY updated_at DESC) AS cde",
+            )
+            if cde_r:
+                sheets_data.append(("CDE Research Runs", cde_h, cde_r))
+        except Exception:
+            pass
 
         # 1. Master Multi-sheet Excel (companies_leads.xlsx & all_discovery_data.xlsx)
         master_xlsx = DATA_DIR / "companies_leads.xlsx"

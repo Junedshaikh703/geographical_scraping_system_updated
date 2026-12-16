@@ -89,12 +89,26 @@ class AutonomousScraperEngine:
         state: str = "",
         country: str = "India",
         run_cde_top_n: int = 0,
+        run_cde_async: bool = False,
+        icp_id: str = "",
+        icp_profile: Optional[dict[str, Any]] = None,
+        tenant_id: str = "default",
     ) -> bool:
         with self._campaign_lock:
             if self._campaign_thread and self._campaign_thread.is_alive():
                 return False  # Already active
 
             camp_id = f"camp_{uuid.uuid4().hex[:12]}"
+            resolved_icp_id = (icp_id or "").strip()
+            if icp_profile:
+                try:
+                    from app.services.persistence import save_campaign_icp
+                    saved = save_campaign_icp(
+                        {**icp_profile, "campaign_id": camp_id, "tenant_id": tenant_id},
+                    )
+                    resolved_icp_id = saved.get("icp_id", resolved_icp_id)
+                except Exception:
+                    pass
             self._campaign_stop_event.clear()
             self._campaign_status = {
                 "is_active": True,
@@ -147,6 +161,8 @@ class AutonomousScraperEngine:
                         campaign_id=camp_id,
                         progress_callback=_on_progress,
                         stop_event=self._campaign_stop_event,
+                        icp_id=resolved_icp_id,
+                        tenant_id=tenant_id,
                     )
                     if run_cde_top_n > 0 and not self._campaign_stop_event.is_set():
                         try:
@@ -160,6 +176,11 @@ class AutonomousScraperEngine:
                                 top_n=run_cde_top_n,
                                 city=city,
                                 category=category,
+                                campaign_id=camp_id,
+                                icp_id=resolved_icp_id,
+                                icp_profile=icp_profile,
+                                tenant_id=tenant_id,
+                                async_mode=run_cde_async,
                             )
                         except Exception:
                             pass

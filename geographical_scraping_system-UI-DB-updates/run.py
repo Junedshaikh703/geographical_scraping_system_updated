@@ -108,8 +108,9 @@ if __name__ == "__main__":
     print(f"=======================================================\n")
 
     try:
-        from app.services.persistence import reset_city_scrape_state
-        reset_city_scrape_state("")
+        from app.services.persistence import init_db, reset_city_scrape_state
+        init_db()
+        reset_city_scrape_state("", clear_companies=False)
     except Exception:
         pass
 

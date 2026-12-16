@@ -48,6 +48,21 @@ export function QualificationTab({ run }: { run: WorkflowDetail }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-sm font-semibold text-slate-900">{c.name}</span>
+                      {c.status && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            c.status === "MET"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : c.status === "PARTIAL"
+                                ? "bg-amber-100 text-amber-800"
+                                : c.status === "UNMET"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      )}
                       <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                         Weight {c.weight}%
                       </span>
