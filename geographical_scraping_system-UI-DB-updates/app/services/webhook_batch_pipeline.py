@@ -186,6 +186,9 @@ class WebhookBatchCollector:
         now_iso = datetime.now(timezone.utc).isoformat()
         batch_count = len(batch_items)
 
+        if not self.webhook_url:
+            error_msg = "No webhook_url configured (missing in request and .env fallback)."
+            logger.warning("[webhook-batch] Delivery aborted: %s", error_msg)
         if not batch_items:
             logger.debug("[webhook-batch] dispatch_batch_http called with empty batch. Skipping.")
             return {
@@ -213,6 +216,8 @@ class WebhookBatchCollector:
                 "status_code": 0,
                 "batch_count": batch_count,
                 "timestamp": now_iso,
+                "target_url": "",
+                "error_message": error_msg,
                 "target_url": clean_url,
                 "error_message": validation_error,
                 "response_summary": "",
@@ -266,10 +271,12 @@ class WebhookBatchCollector:
                 logger.info(
                     "[webhook-batch] Sending batch of %d items to %s (attempt %d)...",
                     batch_count,
+                    self.webhook_url,
                     clean_url,
                     attempt + 1,
                 )
                 resp = requests.post(
+                    self.webhook_url,
                     clean_url,
                     json=payload,
                     headers=req_headers,
@@ -285,6 +292,7 @@ class WebhookBatchCollector:
                     logger.info(
                         "[webhook-batch] SUCCESS: Batch of %d delivered to %s (HTTP %d)",
                         batch_count,
+                        self.webhook_url,
                         clean_url,
                         status_code,
                     )
