@@ -1,0 +1,12 @@
+{
+  "source_id": "S8",
+  "url": "https://www.businesstoday.in/technology/news/story/meet-the-minds-behind-sarvam-ai-how-pratyush-kumar-and-vivek-raghavan-are-building-indias-sovereign-ai-stack-515472-2026-02-10",
+  "title": "Meet the minds behind Sarvam AI: How Pratyush Kumar and Vivek Raghavan are building India's sovereign AI stack",
+  "publisher": "Business Today",
+  "source_type": "PRESS",
+  "published_date": "2026-02-10",
+  "text": "Pratyush Kumar, CEO, leads product development, research, and overall strategy at Sarvam AI.\nPratyush Kumar co-founded One Fourth Labs and AI4Bharat before founding Sarvam AI in August 2023.\nVivek Raghavan, co-founder, volunteered with the Unique Identification Authority of India (UIDAI) on Aadhaar's biometric systems for nearly 12 years.\nSarvam AI is backed by Lightspeed Venture Partners and Peak XV Partners.\nSarvam AI pursues an \"India-first strategy\" combining multilingual intelligence, \"sovereign data approaches,\" and \"enterprise-ready deployment.\"\nSarvam AI is a participant in the IndiaAI Mission, developing what the article calls India's first sovereign, multilingual foundational large language model.\nSarvam AI's recent releases include Bulbul V3, Sarvam Arya, and Sarvam Vision, part of a 14-day launch streak.\nSarvam Vision is a document intelligence model and the company claims it \"outperformed leading global models in Optical Character Recognition (OCR) benchmarks,\" a claim the article reports without independent verification.",
+  "retrieved_at": "2026-12-03T07:00:00+00:00",
+  "retrieval_method": "WebFetch (model-processed extract, transcribed one fact per line)",
+  "fidelity_note": "Extract of the page, not verbatim HTML. Wording may differ from the live page."
+}

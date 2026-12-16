@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 import uuid
 import warnings
@@ -53,6 +54,11 @@ from app.services.persistence import (
     update_crm_destination,
 )
 from app.services.pipeline import run_pipeline
+from app.cde.api import _run_summary as _cde_run_summary, build_cde_router
+from app.cde.config import Settings as CDESettings
+from app.cde.llm import get_llm as get_cde_llm
+from app.cde.store import Store as CDEStore
+from app.cde.supervisor import Engine as CDEEngine
 
 
 class GracefulCancellationMiddleware:
@@ -85,6 +91,57 @@ app.add_middleware(GracefulCancellationMiddleware)
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+CDE_FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+
+
+def get_cde_engine() -> CDEEngine:
+    """Return singleton Customer Discovery Engine instance bound to the unified database."""
+    if not getattr(app.state, "cde_engine", None):
+        settings = CDESettings(
+            research_provider=os.getenv("CDE_RESEARCH_PROVIDER", "auto"),
+            llm_provider=os.getenv("CDE_LLM_PROVIDER", "none"),
+        )
+        app.state.cde_engine = CDEEngine(
+            settings,
+            CDEStore(settings.database_url, settings.runs_dir),
+            llm=get_cde_llm(settings),
+        )
+    return app.state.cde_engine
+
+
+def trigger_cde_for_top_leads(leads: list[dict], top_n: int, city: str = "", category: str = "") -> list[dict]:
+    """Run Customer Discovery Engine multi-agent pipeline on top-N scraped leads with websites."""
+    if top_n <= 0 or not leads:
+        return []
+    engine = get_cde_engine()
+    from app.services.persistence import find_company_by_website_or_name
+
+    triggered: list[dict] = []
+    for lead in leads:
+        if len(triggered) >= top_n:
+            break
+        website = (lead.get("website") or "").strip()
+        cname = (lead.get("company_name") or "").strip()
+        if not website or not cname:
+            continue
+        cid = lead.get("company_id") or ""
+        if not cid:
+            rec = find_company_by_website_or_name(website=website, company_name=cname, db_path=engine.settings.dakini_db_path)
+            if rec:
+                cid = rec.get("company_id", "")
+        try:
+            wf = engine.start(
+                company=cname,
+                website=website,
+                instruction=f"Automated post-scrape deep discovery for {cname} ({city or lead.get('city', '')}).",
+                company_id=cid,
+                city=city or lead.get("city", ""),
+                industry=category or lead.get("sector", ""),
+            )
+            triggered.append(_cde_run_summary(wf))
+        except Exception as exc:
+            triggered.append({"company": cname, "website": website, "status": "FAILED", "error": str(exc)})
+    return triggered
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -156,6 +213,13 @@ def scrape(request: ScrapeRequest):
             webhook_url=request.webhook_url,
             batch_size=request.batch_size,
         )
+        if getattr(request, "run_cde_top_n", 0) > 0:
+            result["cde_runs_triggered"] = trigger_cde_for_top_leads(
+                result.get("leads", []),
+                top_n=request.run_cde_top_n,
+                city=request.city,
+                category=request.category,
+            )
         return result
     except (asyncio.CancelledError, KeyboardInterrupt):
         raise
@@ -734,6 +798,7 @@ def start_multi_locality_campaign(request: CampaignStartRequest):
         phone_required=request.phone_required,
         state=request.state,
         country=request.country,
+        run_cde_top_n=request.run_cde_top_n,
     )
     if not started:
         raise HTTPException(
@@ -780,6 +845,62 @@ def stop_worker():
     """Stop continuous autonomous scraping daemon."""
     stopped = AUTONOMOUS_ENGINE.stop()
     return {"stopped": stopped, "status": AUTONOMOUS_ENGINE.get_status()}
+
+
+# =========================================================================
+# Customer Discovery Engine (CDE) & BDA Governance Workbench Integration
+# =========================================================================
+
+app.include_router(
+    build_cde_router(get_cde_engine()),
+    prefix="/api/cde",
+    tags=["Customer Discovery Engine"],
+)
+
+if (CDE_FRONTEND_DIST / "assets").is_dir():
+    app.mount(
+        "/cde/assets",
+        NoCacheStaticFiles(directory=CDE_FRONTEND_DIST / "assets"),
+        name="cde-frontend-assets",
+    )
+
+
+@app.get("/cde", include_in_schema=False)
+@app.get("/cde/", include_in_schema=False)
+def cde_workbench_index():
+    """Serve the built React Customer Discovery Engine BDA Workbench."""
+    index_file = CDE_FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="CDE Workbench frontend is not built yet. Run 'cd frontend && npm run build'.",
+        )
+    return FileResponse(
+        index_file,
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
+
+
+@app.get("/cde/{full_path:path}", include_in_schema=False)
+def cde_workbench_spa(full_path: str):
+    """Serve static assets or SPA fallback under /cde."""
+    if not CDE_FRONTEND_DIST.is_dir():
+        raise HTTPException(
+            status_code=503,
+            detail="CDE Workbench frontend is not built yet. Run 'cd frontend && npm run build'.",
+        )
+    candidate = (CDE_FRONTEND_DIST / full_path).resolve()
+    if full_path and candidate.is_file() and CDE_FRONTEND_DIST.resolve() in candidate.parents:
+        return FileResponse(candidate)
+    index_file = CDE_FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="CDE Workbench index.html not found.")
+    return FileResponse(index_file)
+
 
 
 

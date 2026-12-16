@@ -14,6 +14,7 @@ class ScrapeRequest(BaseModel):
     locality: str = ""
     batch_size: int = Field(default=10, ge=1)
     webhook_url: Optional[str] = ""
+    run_cde_top_n: int = Field(default=0, ge=0, le=20)
 
 
 class Lead(BaseModel):
@@ -60,6 +61,7 @@ class ScrapeResponse(BaseModel):
     master_excel_file: str = ""
     campaign_shards: List[Dict[str, Any]] = []
     webhook_delivery_results: List[Dict[str, Any]] = []
+    cde_runs_triggered: List[Dict[str, Any]] = []
 
 
 class CampaignStartRequest(BaseModel):
@@ -69,6 +71,7 @@ class CampaignStartRequest(BaseModel):
     state: str = ""
     country: str = "India"
     phone_required: bool = True
+    run_cde_top_n: int = Field(default=0, ge=0, le=20)
 
 
 class CampaignStatusResponse(BaseModel):

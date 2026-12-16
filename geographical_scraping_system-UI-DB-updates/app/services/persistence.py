@@ -70,6 +70,18 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                 except sqlite3.OperationalError:
                     pass
 
+                # Schema migration for Customer Discovery Engine (CDE) & BDA linkage
+                for col_ddl in (
+                    "ALTER TABLE companies ADD COLUMN cde_run_id TEXT DEFAULT '';",
+                    "ALTER TABLE companies ADD COLUMN bda_status TEXT DEFAULT '';",
+                    "ALTER TABLE companies ADD COLUMN cde_score REAL DEFAULT 0.0;",
+                    "ALTER TABLE companies ADD COLUMN cde_tier TEXT DEFAULT '';",
+                ):
+                    try:
+                        conn.execute(col_ddl)
+                    except sqlite3.OperationalError:
+                        pass
+
                 # 2. company_evidence
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS company_evidence (
@@ -210,6 +222,39 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_logs_city ON crm_export_logs(city);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_logs_dest ON crm_export_logs(destination_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_logs_created ON crm_export_logs(created_at DESC);")
+
+                # 10. cde_runs (Customer Discovery Engine multi-agent pipeline state)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS cde_runs (
+                        run_id TEXT PRIMARY KEY,
+                        company_id TEXT DEFAULT '',
+                        company TEXT DEFAULT '',
+                        website TEXT DEFAULT '',
+                        city TEXT DEFAULT '',
+                        industry TEXT DEFAULT '',
+                        status TEXT DEFAULT 'RUNNING',
+                        reported_score REAL,
+                        reported_tier TEXT DEFAULT '',
+                        state_json TEXT,
+                        updated_at TEXT
+                    );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_runs_company_id ON cde_runs(company_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_runs_status ON cde_runs(status);")
+
+                # 11. cde_events (Customer Discovery Engine audit event trace)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS cde_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        run_id TEXT,
+                        ts TEXT,
+                        type TEXT,
+                        stage TEXT,
+                        agent TEXT,
+                        payload TEXT
+                    );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_cde_events_run_id ON cde_events(run_id);")
         finally:
             conn.close()
 
@@ -1335,4 +1380,155 @@ def reset_city_scrape_state(city: str = "", db_path: str = DATABASE_PATH) -> Non
                     conn.execute("DELETE FROM crawl_frontier")
         finally:
             conn.close()
+
+
+# =========================================================================
+# Customer Discovery Engine (CDE) Company Linkage Operations
+# =========================================================================
+
+def get_company_by_id(company_id: str, db_path: str = DATABASE_PATH) -> Optional[dict[str, Any]]:
+    """Retrieve a single company row from SQLite by company_id."""
+    if not company_id:
+        return None
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            row = conn.execute("SELECT * FROM companies WHERE company_id = ?", (company_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            if isinstance(d.get("services"), str):
+                try:
+                    d["services"] = json.loads(d["services"])
+                except Exception:
+                    d["services"] = []
+            return d
+        finally:
+            conn.close()
+
+
+def find_company_by_website_or_name(
+    website: str = "",
+    company_name: str = "",
+    db_path: str = DATABASE_PATH,
+) -> Optional[dict[str, Any]]:
+    """Locate a company record by normalized website domain or exact/case-insensitive company name."""
+    clean_web = (website or "").strip().lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
+    clean_name = (company_name or "").strip().lower()
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            rows = conn.execute("SELECT * FROM companies ORDER BY updated_at DESC").fetchall()
+            for r in rows:
+                d = dict(r)
+                w_dom = (d.get("website") or "").strip().lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
+                if clean_web and w_dom and (w_dom == clean_web or clean_web in w_dom or w_dom in clean_web):
+                    return d
+            if clean_name:
+                for r in rows:
+                    d = dict(r)
+                    if (d.get("company_name") or "").strip().lower() == clean_name:
+                        return d
+            return None
+        finally:
+            conn.close()
+
+
+def get_company_evidence(company_id: str, db_path: str = DATABASE_PATH) -> list[dict[str, Any]]:
+    """Retrieve stored company_evidence excerpts for a company_id."""
+    if not company_id:
+        return []
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            rows = conn.execute(
+                "SELECT * FROM company_evidence WHERE company_id = ? ORDER BY evidence_id ASC",
+                (company_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def update_company_cde_status(
+    company_id: str,
+    run_id: str,
+    bda_status: str,
+    score: Optional[float] = None,
+    tier: str = "",
+    contact_person: str = "",
+    contact_role: str = "",
+    db_path: str = DATABASE_PATH,
+) -> bool:
+    """Sync latest CDE run status, score, tier, and verified decision-maker back onto companies table."""
+    if not company_id:
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            with conn:
+                cur = conn.execute(
+                    """
+                    UPDATE companies
+                    SET cde_run_id = ?,
+                        bda_status = ?,
+                        cde_score = COALESCE(?, cde_score),
+                        cde_tier = COALESCE(NULLIF(?, ''), cde_tier),
+                        contact_person = COALESCE(NULLIF(?, ''), contact_person),
+                        contact_role = COALESCE(NULLIF(?, ''), contact_role),
+                        updated_at = ?
+                    WHERE company_id = ?
+                    """,
+                    (
+                        run_id,
+                        bda_status,
+                        score,
+                        tier,
+                        contact_person,
+                        contact_role,
+                        now,
+                        company_id,
+                    ),
+                )
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def list_companies_for_cde(
+    city: str = "",
+    search: str = "",
+    limit: int = 100,
+    db_path: str = DATABASE_PATH,
+) -> list[dict[str, Any]]:
+    """List scraped companies available for CDE deep discovery with their current BDA status."""
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            query = "SELECT * FROM companies WHERE website IS NOT NULL AND website != ''"
+            params: list[Any] = []
+            if city.strip():
+                query += " AND LOWER(city) = LOWER(?)"
+                params.append(city.strip())
+            if search.strip():
+                pat = f"%{search.strip().lower()}%"
+                query += " AND (LOWER(company_name) LIKE ? OR LOWER(website) LIKE ? OR LOWER(city) LIKE ? OR LOWER(industry_category) LIKE ?)"
+                params.extend([pat, pat, pat, pat])
+            query += " ORDER BY lead_quality_score DESC, (phone != '') DESC, updated_at DESC LIMIT ?"
+            params.append(limit)
+            rows = conn.execute(query, params).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                if isinstance(d.get("services"), str):
+                    try:
+                        d["services"] = json.loads(d["services"])
+                    except Exception:
+                        d["services"] = []
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
 

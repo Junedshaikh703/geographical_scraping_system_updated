@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS public.companies (
     services JSONB DEFAULT '[]'::jsonb,
     location_type TEXT DEFAULT 'unverified',
     verification_status TEXT DEFAULT 'unverified',
+    lead_quality_score INT DEFAULT 0,
+    score_reason TEXT DEFAULT '',
+    cde_run_id TEXT DEFAULT '',
+    bda_status TEXT DEFAULT '',
+    cde_score NUMERIC DEFAULT 0.0,
+    cde_tier TEXT DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_verified_at TEXT DEFAULT ''
@@ -169,6 +175,50 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on research_checkpoints') THEN
         CREATE POLICY "Allow service role full access on research_checkpoints" ON public.research_checkpoints FOR ALL USING (true);
+    END IF;
+END $$;
+
+-- 8. CDE RUNS (Customer Discovery Engine multi-agent pipeline state)
+CREATE TABLE IF NOT EXISTS public.cde_runs (
+    run_id TEXT PRIMARY KEY,
+    company_id TEXT DEFAULT '',
+    company TEXT DEFAULT '',
+    website TEXT DEFAULT '',
+    city TEXT DEFAULT '',
+    industry TEXT DEFAULT '',
+    status TEXT DEFAULT 'RUNNING',
+    reported_score NUMERIC,
+    reported_tier TEXT DEFAULT '',
+    state_json TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cde_runs_company_id ON public.cde_runs(company_id);
+CREATE INDEX IF NOT EXISTS idx_cde_runs_status ON public.cde_runs(status);
+
+-- 9. CDE EVENTS (Customer Discovery Engine audit trace events)
+CREATE TABLE IF NOT EXISTS public.cde_events (
+    id BIGSERIAL PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    type TEXT,
+    stage TEXT,
+    agent TEXT,
+    payload TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_cde_events_run_id ON public.cde_events(run_id);
+
+ALTER TABLE public.cde_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cde_events ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on cde_runs') THEN
+        CREATE POLICY "Allow service role full access on cde_runs" ON public.cde_runs FOR ALL USING (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on cde_events') THEN
+        CREATE POLICY "Allow service role full access on cde_events" ON public.cde_events FOR ALL USING (true);
     END IF;
 END $$;
 

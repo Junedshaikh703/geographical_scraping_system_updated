@@ -1,3 +1,4 @@
+
 # ==================================================
 # PYTHON
 # ==================================================
@@ -19,6 +20,10 @@ dist/
 *.egg-info/
 .eggs/
 wheels/
+
+# Frontend dependencies
+node_modules/
+frontend/node_modules/
 
 # Test and lint caches
 .pytest_cache/
@@ -52,8 +57,9 @@ service-account*.json
 # DATA DIRECTORY AND SCRAPED DATASETS (ENTIRE FOLDER)
 # ==================================================
 
-data/
-data/**
+data/*
+!data/evidence/
+!data/evidence/**
 
 # ==================================================
 # DOCUMENTATION AND SYSTEM REPORTS (ENTIRE FOLDER)

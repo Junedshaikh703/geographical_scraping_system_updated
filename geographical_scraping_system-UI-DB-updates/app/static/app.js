@@ -45,6 +45,10 @@ const runQualifiedCsvLink = document.getElementById("runQualifiedCsvLink");
 const runDiscoveryCsvLink = document.getElementById("runDiscoveryCsvLink");
 
 const multiLocalityCheckbox = document.getElementById("multiLocalityCampaign");
+const runCdeTopNCheckbox = document.getElementById("runCdeTopN");
+const cdePendingBadge = document.getElementById("cdePendingBadge");
+let cdeRunsByCompanyId = {};
+let cdeRunsByDomain = {};
 const campaignPanel = document.getElementById("campaignProgressPanel");
 const campaignTitle = document.getElementById("campaignTitle");
 const campaignShardBadge = document.getElementById("campaignShardBadge");
@@ -477,6 +481,9 @@ function renderQualifiedTable(leads, container) {
         </div>
         <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">${escapeHtml(lead.contact_validation || 'verified')}</div>
       </td>
+      <td>
+        ${renderLeadCdeCell(lead)}
+      </td>
     </tr>
       `;
     })
@@ -493,6 +500,7 @@ function renderQualifiedTable(leads, container) {
             <th>Services & Vertical</th>
             <th>Physical Verification Evidence</th>
             <th>Status</th>
+            <th>Deep Discovery / BDA</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -627,6 +635,7 @@ if (form) {
             category,
             target_limit: limit,
             phone_required: phoneOnly,
+            run_cde_top_n: (runCdeTopNCheckbox && runCdeTopNCheckbox.checked) ? 3 : 0,
           }),
         });
 
@@ -672,6 +681,7 @@ if (form) {
       concurrency: 8,
       webhook_url: webhookUrlInput ? webhookUrlInput.value.trim() : "",
       batch_size: batchSizeVal,
+      run_cde_top_n: (runCdeTopNCheckbox && runCdeTopNCheckbox.checked) ? 3 : 0,
     };
 
     const scrapeStartTime = performance.now();
@@ -832,11 +842,149 @@ async function checkAndResumeCampaign() {
 updateLocationScopeHeaders();
 loadLocationData();
 loadCRMData();
+loadCdeRunsSummary();
 checkHealth();
 checkAndResumeCampaign();
 
 // Background interval updates
 setInterval(checkHealth, 15000);
+setInterval(loadCdeRunsSummary, 20000);
+
+// =========================================================================
+// CUSTOMER DISCOVERY ENGINE (CDE) & BDA GATE BRIDGE
+// =========================================================================
+
+function _normDomain(url) {
+  if (!url) return "";
+  return String(url).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+}
+
+function renderLeadCdeCell(lead) {
+  const cid = lead.company_id || "";
+  const dom = _normDomain(lead.website || "");
+  const matchedRun = (cid && cdeRunsByCompanyId[cid]) || (dom && cdeRunsByDomain[dom]) || null;
+  const runId = (matchedRun && matchedRun.run_id) || lead.cde_run_id || "";
+  const bdaStatus = (matchedRun && matchedRun.status) || lead.bda_status || "";
+  const cdeScore = (matchedRun && matchedRun.reported_score != null) ? matchedRun.reported_score : (lead.cde_score || null);
+
+  if (runId) {
+    const statusMap = {
+      AWAITING_BDA: "⏳ Awaiting BDA",
+      APPROVED_BY_BDA: "✅ BDA Approved",
+      REJECTED_BY_BDA: "✖ BDA Rejected",
+      NEEDS_HUMAN_REVIEW: "⚠️ Needs Review",
+      FAILED: "✖ Failed",
+    };
+    const label = statusMap[bdaStatus] || bdaStatus || "Ready";
+    const scorePill = (cdeScore !== null && cdeScore > 0)
+      ? `<span style="font-size: 11px; font-weight: 700; color: #4338ca; background: #eef2ff; padding: 2px 6px; border-radius: 4px;">ICP ${Number(cdeScore).toFixed(0)}/100</span>`
+      : "";
+    return `
+      <div style="display: flex; flex-direction: column; gap: 5px; align-items: flex-start;">
+        <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
+          <span style="font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: #f8fafc; border: 1px solid var(--border-light);">${escapeHtml(label)}</span>
+          ${scorePill}
+        </div>
+        <a href="/cde?run_id=${encodeURIComponent(runId)}" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px; text-decoration: none;">
+          Open BDA Workbench ↗
+        </a>
+      </div>
+    `;
+  }
+
+  if (!lead.website) {
+    return '<span style="font-size: 11px; color: var(--text-subtle);">Website required</span>';
+  }
+
+  const encCid = encodeURIComponent(cid);
+  const encName = encodeURIComponent(lead.company_name || "");
+  const encWeb = encodeURIComponent(lead.website || "");
+  const encCity = encodeURIComponent(lead.city || activeCity || "");
+  const encCat = encodeURIComponent(lead.industry_category || lead.sector || (categoryInput ? categoryInput.value : "Digital Marketing"));
+
+  return `
+    <button type="button" class="btn-action-sm btn-violet-solid" style="font-size: 11px; padding: 5px 10px;"
+      onclick="launchCdeForLead(this, '${encCid}', '${encName}', '${encWeb}', '${encCity}', '${encCat}')">
+      🧠 Deep Discovery
+    </button>
+  `;
+}
+
+async function loadCdeRunsSummary() {
+  try {
+    const resp = await fetch("/api/cde/runs");
+    if (!resp.ok) return;
+    const runs = await resp.json();
+    const byCid = {};
+    const byDom = {};
+    let awaitingCount = 0;
+    for (const r of runs) {
+      if (r.status === "AWAITING_BDA") awaitingCount++;
+      if (r.company_id && !byCid[r.company_id]) byCid[r.company_id] = r;
+      const d = _normDomain(r.website);
+      if (d && !byDom[d]) byDom[d] = r;
+    }
+    cdeRunsByCompanyId = byCid;
+    cdeRunsByDomain = byDom;
+    if (cdePendingBadge) {
+      cdePendingBadge.textContent = String(awaitingCount);
+    }
+    if (currentActiveTab === "phone" || currentActiveTab === "qualified") {
+      filterAndRender();
+    }
+  } catch (e) {
+    // non-fatal
+  }
+}
+
+window.launchCdeForLead = async function (btn, encCid, encName, encWeb, encCity, encCat) {
+  const companyId = decodeURIComponent(encCid || "");
+  const company = decodeURIComponent(encName || "");
+  const website = decodeURIComponent(encWeb || "");
+  const city = decodeURIComponent(encCity || "");
+  const industry = decodeURIComponent(encCat || "");
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Analyzing...";
+  }
+  if (statusBox) {
+    statusBox.className = "status-banner";
+    statusBox.innerHTML = `🧠 Running 6-stage Customer Discovery Engine & Review Gates for <strong>${escapeHtml(company)}</strong>...`;
+  }
+
+  try {
+    const resp = await fetch("/api/cde/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        company_id: companyId,
+        company,
+        website,
+        city,
+        industry,
+        instruction: `Deep B2B discovery and qualification for ${company} (${city}).`,
+        research_provider: "dakini_crawler",
+      }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `CDE returned HTTP ${resp.status}`);
+    }
+    const run = await resp.json();
+    await loadCdeRunsSummary();
+    window.location.href = `/cde?run_id=${encodeURIComponent(run.run_id)}`;
+  } catch (err) {
+    if (statusBox) {
+      statusBox.className = "status-banner error";
+      statusBox.textContent = `CDE Error for ${company}: ${err.message}`;
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🧠 Deep Discovery";
+    }
+  }
+};
 
 
 // =========================================================================

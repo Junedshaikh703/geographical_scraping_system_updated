@@ -214,6 +214,22 @@ class SupabaseClient:
 
         return success_count
 
+    def upsert_cde_run(self, run_record: dict[str, Any]) -> bool:
+        """Upsert a CDE run record into Supabase."""
+        if not self.is_configured or not run_record:
+            return False
+        endpoint = f"{self.url}/rest/v1/cde_runs"
+        try:
+            resp = self.session.post(
+                endpoint,
+                headers=self._headers(prefer_merge=True),
+                json=[run_record],
+                timeout=self.timeout,
+            )
+            return resp.status_code in (200, 201, 204)
+        except Exception:
+            return False
+
 
 # Global client instance
 SUPABASE_CLIENT = SupabaseClient()

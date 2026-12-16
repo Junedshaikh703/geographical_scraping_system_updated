@@ -88,6 +88,7 @@ class AutonomousScraperEngine:
         phone_required: bool = True,
         state: str = "",
         country: str = "India",
+        run_cde_top_n: int = 0,
     ) -> bool:
         with self._campaign_lock:
             if self._campaign_thread and self._campaign_thread.is_alive():
@@ -147,6 +148,21 @@ class AutonomousScraperEngine:
                         progress_callback=_on_progress,
                         stop_event=self._campaign_stop_event,
                     )
+                    if run_cde_top_n > 0 and not self._campaign_stop_event.is_set():
+                        try:
+                            from app.main import trigger_cde_for_top_leads
+                            with self._campaign_lock:
+                                self._campaign_status["active_message"] = (
+                                    f"Running Customer Discovery Engine on top {run_cde_top_n} qualified leads..."
+                                )
+                            trigger_cde_for_top_leads(
+                                res.get("leads", []),
+                                top_n=run_cde_top_n,
+                                city=city,
+                                category=category,
+                            )
+                        except Exception:
+                            pass
                     with self._campaign_lock:
                         self._campaign_status["is_active"] = False
                         self._campaign_status["status"] = "completed"
