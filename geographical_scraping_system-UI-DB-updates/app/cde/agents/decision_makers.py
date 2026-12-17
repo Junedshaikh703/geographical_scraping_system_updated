@@ -1,4 +1,4 @@
-"""Stage 3: Decision-Maker Discovery Agent + its dedicated Decision-Maker Review Agent.
+"""Stage 3: Decision-Maker Discovery Agent.
 
 Only people whose *employment at the target* is stated by a retrieved source are listed. Contact fields are never
 populated without verbatim source evidence; guessing is forbidden.
@@ -11,7 +11,7 @@ from collections import defaultdict
 from ..checks import detect_role_conflicts
 from ..icp import is_sarvam_target
 from ..schemas import Contact, DecisionMakerOutput, Evidence, Issue, Person
-from .base import AgentContext, ReviewAgent, WorkingAgent
+from .base import AgentContext, WorkingAgent
 
 N = r"(?:Dr\.\s)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)+)"
 # Sarvam-exact patterns
@@ -39,7 +39,22 @@ NON_PERSON_TOKENS = {
     "digital", "marketing", "agency", "solutions", "services", "india", "private", "limited",
     "media", "studio", "studios", "contact", "about", "company", "technologies", "group",
     "bhubaneswar", "mumbai", "bengaluru", "delhi", "pune", "hyderabad", "chennai", "kolkata",
+    "registered", "nutritional", "therapists", "therapist", "customers", "customer", "clients",
+    "client", "support", "sales", "product", "products", "platform", "engineering", "checkout",
+    "payment", "payments", "voice", "agents", "agent", "brand", "brands", "commerce", "ecommerce",
+    "business", "enterprise", "growth", "team", "teams", "global", "national", "indian",
+    "privacy", "policy", "terms", "cookie", "cookies", "careers", "resources", "insights",
+    "academy", "community", "partners", "partner", "startup", "startups", "founders", "leaders",
+    "doctors", "patients", "merchants", "shoppers", "users", "developers", "engineers", "managers",
+    "consultants", "advisors", "specialists", "experts", "professionals", "analytics", "automation",
+    "artificial", "intelligence", "software", "cloud", "network", "system", "systems", "inc", "corp",
+    "llc", "pvt", "ltd", "certified", "compliant", "compliance", "security", "trust", "operations",
+    "experience", "management", "strategy", "creative", "performance", "conversion", "retention",
 }
+
+PLURAL_ROLE_SUFFIXES = (
+    "ists", "ers", "ors", "ants", "ents", "ians", "ies", "ions", "ings",
+)
 
 CUSTOMER_ORGS = ["Tata Capital", "SBI Life", "CRED", "IDFC", "LIC", "Lightspeed", "Peak XV", "Khosla", "Bessemer", "HCLTech", "Ministry of Agriculture"]
 PRIORITY = [("CEO", "HIGH"), ("CTO", "HIGH"), ("chief business officer", "HIGH"), ("president", "HIGH"), ("co-founder", "HIGH"),
@@ -62,9 +77,23 @@ def relevance_for(title: str) -> str:
 
 def _looks_like_person(name: str) -> bool:
     parts = [p.lower() for p in name.split()]
-    if len(parts) < 2 or len(parts) > 4:
+    if len(parts) < 2 or len(parts) > 3:
         return False
-    return not any(p in NON_PERSON_TOKENS for p in parts)
+    if any(p in NON_PERSON_TOKENS for p in parts):
+        return False
+    # Reject plural occupation/group phrases (e.g. "Nutritional Therapists", "Growth Specialists")
+    if parts[-1].endswith(PLURAL_ROLE_SUFFIXES) and len(parts[-1]) >= 6:
+        return False
+    return True
+
+
+def _flagged_person_names(feedback: list[Issue]) -> set[str]:
+    """Extract lowercase feedback text so any person name flagged by a reviewer is dropped on retry."""
+    return {
+        (i.message or "").lower()
+        for i in (feedback or [])
+        if i.code in {"LLM_SEMANTIC_UNSUPPORTED", "NAME_NOT_IN_EVIDENCE", "NO_AFFILIATION_EVIDENCE", "UNSUPPORTED_QUOTE", "URL_MISMATCH"}
+    }
 
 
 class DecisionMakerAgent(WorkingAgent):
@@ -73,6 +102,7 @@ class DecisionMakerAgent(WorkingAgent):
     def run(self, ctx: AgentContext, feedback: list[Issue]) -> DecisionMakerOutput:
         sarvam = is_sarvam_target(ctx.company, ctx.website)
         patterns = EMPLOY if sarvam else GENERAL_EMPLOY
+        flagged_msgs = _flagged_person_names(feedback)
         people: dict[str, dict] = defaultdict(lambda: {"titles": [], "ev": [], "src": set()})
         rejected: list[str] = []
         for d in sorted(ctx.store.docs.values(), key=lambda x: x.source_id):
@@ -97,8 +127,11 @@ class DecisionMakerAgent(WorkingAgent):
                             role_m = re.search(r"\(([^)]+)\)", line)
                             titles = [role_m.group(1) if role_m else "Contact / Leader"]
                         for n, t in zip(names, titles):
-                            n = n.replace("Dr. ", "").strip()
+                            n = re.sub(r"\s+Co$", "", n.replace("Dr. ", "").strip()).strip()
                             if not sarvam and not _looks_like_person(n):
+                                continue
+                            if flagged_msgs and any(n.lower() in msg for msg in flagged_msgs):
+                                rejected.append(f"{n}: dropped after reviewer feedback")
                                 continue
                             if any(re.search(rf"{re.escape(o)}\s+(?:Chief|Head|CEO|CDO|CTO)\b.*{re.escape(n)}", line) for o in CUSTOMER_ORGS):
                                 rejected.append(f"{n}: title belongs to a customer/investor organisation, not the target")
@@ -135,58 +168,3 @@ class DecisionMakerAgent(WorkingAgent):
         unknowns = [f"{r}: not identified in retrieved sources." for r in expected_list if r.lower().split()[0] not in have_titles]
         unknowns.append("Person-specific contact details (direct email/phone/LinkedIn): not collected for individuals; company-level contact channels are reported separately where verified.")
         return DecisionMakerOutput(people=out, rejected_candidates=sorted(set(rejected)), unknowns=unknowns)
-
-
-class DecisionMakerReviewAgent(ReviewAgent):
-    name, stage = "decision_maker_review_agent", "decision_makers"
-
-    def check(self, ctx: AgentContext, out: DecisionMakerOutput):
-        sarvam = is_sarvam_target(ctx.company, ctx.website)
-        patterns = EMPLOY if sarvam else GENERAL_EMPLOY
-        issues, passed = [], []
-        conflicted = {v.value.split(" is ")[0] for c in detect_role_conflicts(ctx.store) for v in c.values}
-        for p in out.people:
-            ok = True
-            for ev in p.evidence:
-                if not ctx.store.url_known(ev.source_id, ev.url):
-                    issues.append(Issue(code="URL_MISMATCH", severity="critical", message=f"{p.name}: URL {ev.url} does not match source {ev.source_id}.")); ok = False
-                elif not ctx.store.has_quote(ev.source_id, ev.quote):
-                    issues.append(Issue(code="UNSUPPORTED_QUOTE", severity="critical", message=f"{p.name}: quote not found in {ev.source_id}.")); ok = False
-            quotes = " ".join(e.quote for e in p.evidence)
-            last = p.name.split()[-1]
-            if last not in quotes:
-                issues.append(Issue(code="NAME_NOT_IN_EVIDENCE", severity="critical", message=f"{p.name}: name does not appear in the cited evidence (possible fabrication)."))
-                ok = False
-            # affiliation: the quote must assert employment at the target by one of the known patterns, with this name
-            asserted = any(last in (g or "") for e in p.evidence for _, pat in patterns for m in pat.finditer(e.quote) for g in m.groups())
-            if not asserted:
-                issues.append(Issue(code="AFFILIATION_UNVERIFIED", severity="critical", message=f"{p.name}: no cited source asserts employment at {ctx.company}."))
-                ok = False
-            if any(re.search(rf"{re.escape(o)}\s+(?:Chief|Head|CEO|CDO|CTO)\b.*{re.escape(last)}", quotes) for o in CUSTOMER_ORGS):
-                issues.append(Issue(code="WRONG_ORGANISATION", severity="critical", message=f"{p.name}: title belongs to another organisation."))
-                ok = False
-            # relevance
-            expected = relevance_for(p.title)
-            if p.relevance == "HIGH" and expected != "HIGH":
-                issues.append(Issue(code="RELEVANCE_MISMATCH", severity="major", message=f"{p.name}: marked HIGH but title {p.title!r} is not a priority decision-maker role."))
-            # contact info
-            for kind, val, pat in (("email", p.contact.email, EMAIL), ("phone", p.contact.phone, PHONE)):
-                if val:
-                    corroborated = p.contact.evidence_quote and val in p.contact.evidence_quote and ctx.store.has_quote(p.evidence[0].source_id, p.contact.evidence_quote) or \
-                        any(val in d.text for d in ctx.store.docs.values())
-                    if not corroborated:
-                        issues.append(Issue(code="UNVERIFIED_CONTACT", severity="critical", message=f"{p.name}: {kind} {val!r} appears in no retrieved source (fabricated?)."))
-                        ok = False
-            if p.name in conflicted and not p.title_conflict:
-                issues.append(Issue(code="TITLE_CONFLICT_NOT_FLAGGED", severity="major", message=f"{p.name}: sources disagree on title but title_conflict is False."))
-            if ok:
-                passed.append(f"verified:{p.name}")
-        if not any(p.relevance == "HIGH" for p in out.people):
-            # For Sarvam (or when leadership names exist in store), missing HIGH decision-maker is major;
-            # for SMEs that do not publish executive names on their site, treat as minor disclosure rather than blocking.
-            has_leadership_hint = any(pat.search(line) for d in ctx.store.docs.values() for line in d.lines for _, pat in patterns)
-            sev = "major" if (sarvam or has_leadership_hint) else "minor"
-            issues.append(Issue(code="NO_RELEVANT_DECISION_MAKER", severity=sev, message="No HIGH-relevance decision-maker identified although the store names founders/executives." if (sarvam or has_leadership_hint) else "No named C-level/Founder identified on retrieved pages; recorded as unknown for BDA."))
-        if not out.unknowns:
-            issues.append(Issue(code="UNKNOWNS_NOT_DECLARED", severity="minor", message="No unknowns declared (priority roles not found / contacts not collected)."))
-        return issues, passed

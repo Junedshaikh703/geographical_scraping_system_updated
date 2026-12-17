@@ -910,7 +910,7 @@ def stop_worker():
 
 
 # =========================================================================
-# Customer Discovery Engine (CDE) & BDA Governance Workbench Integration
+# Customer Discovery Engine (CDE) Integration
 # =========================================================================
 
 app.include_router(
@@ -930,7 +930,7 @@ if (CDE_FRONTEND_DIST / "assets").is_dir():
 @app.get("/cde", include_in_schema=False)
 @app.get("/cde/", include_in_schema=False)
 def cde_workbench_index():
-    """Serve the built React Customer Discovery Engine BDA Workbench."""
+    """Serve the built React Customer Discovery Engine UI."""
     index_file = CDE_FRONTEND_DIST / "index.html"
     if not index_file.is_file():
         raise HTTPException(

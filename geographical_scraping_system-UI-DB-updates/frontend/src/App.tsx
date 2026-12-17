@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   ArrowLeft,
+  Briefcase,
   Compass,
   ExternalLink,
   FileText,
@@ -9,12 +10,11 @@ import {
   RefreshCw,
   ShieldCheck,
   Target,
-  UserCheck,
   Users,
 } from "lucide-react";
 import { api } from "./api";
-import { BdaGateTab } from "./components/BdaGateTab";
 import { ClaimsEvidenceTab } from "./components/ClaimsEvidenceTab";
+import { ClientDiscoveryPanel } from "./components/ClientDiscoveryPanel";
 import { DecisionMakersTab } from "./components/DecisionMakersTab";
 import { NewRunPanel } from "./components/NewRunPanel";
 import { PipelineStepper } from "./components/PipelineStepper";
@@ -33,14 +33,23 @@ import type {
   WorkflowDetail,
 } from "./types";
 
-type ActiveTab = "overview" | "bda" | "qualification" | "decision_makers" | "evidence" | "trace";
+type ActiveTab = "overview" | "qualification" | "decision_makers" | "clients" | "evidence" | "trace";
 
 export default function App() {
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialClientMode = initialParams.get("mode") === "clients";
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [icp, setIcp] = useState<ICPInfo | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [showLauncher, setShowLauncher] = useState(false);
+  const [showClientFinder, setShowClientFinder] = useState(initialClientMode);
+  const [clientFinderSeed] = useState({
+    company: initialParams.get("company") || "",
+    website: initialParams.get("website") || "",
+    companyId: initialParams.get("company_id") || "",
+  });
 
   const [runDetail, setRunDetail] = useState<WorkflowDetail | null>(null);
   const [report, setReport] = useState<ReportResponse | null>(null);
@@ -54,8 +63,8 @@ export default function App() {
   const [loadingRun, setLoadingRun] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
-  const [submittingBda, setSubmittingBda] = useState(false);
-  const [bdaError, setBdaError] = useState<string | null>(null);
+  const [syncingCrm, setSyncingCrm] = useState(false);
+  const [crmMessage, setCrmMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const loadRunBundle = useCallback(async (runId: string) => {
@@ -102,34 +111,34 @@ export default function App() {
       const urlRunId = new URLSearchParams(window.location.search).get("run_id");
       if (urlRunId && runList.some((r) => r.run_id === urlRunId) && !selectedRunId) {
         setSelectedRunId(urlRunId);
-      } else if (runList.length > 0 && !selectedRunId && !showLauncher) {
+      } else if (runList.length > 0 && !selectedRunId && !showLauncher && !showClientFinder) {
         setSelectedRunId(runList[0].run_id);
-      } else if (runList.length === 0) {
+      } else if (runList.length === 0 && !showClientFinder) {
         setShowLauncher(true);
       }
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : "Unable to connect to CDE API");
     }
-  }, [selectedRunId, showLauncher]);
+  }, [selectedRunId, showLauncher, showClientFinder]);
 
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
 
   useEffect(() => {
-    if (selectedRunId && !showLauncher) {
+    if (selectedRunId && !showLauncher && !showClientFinder) {
       void loadRunBundle(selectedRunId);
     }
-  }, [selectedRunId, showLauncher, loadRunBundle]);
+  }, [selectedRunId, showLauncher, showClientFinder, loadRunBundle]);
 
   useEffect(() => {
-    if (!selectedRunId || showLauncher || runDetail?.status !== "RUNNING") return;
+    if (!selectedRunId || showLauncher || showClientFinder || runDetail?.status !== "RUNNING") return;
     const id = window.setInterval(() => {
       void loadRunBundle(selectedRunId);
       void api.listRuns().then(setRuns).catch(() => undefined);
     }, 2000);
     return () => window.clearInterval(id);
-  }, [selectedRunId, showLauncher, runDetail?.status, loadRunBundle]);
+  }, [selectedRunId, showLauncher, showClientFinder, runDetail?.status, loadRunBundle]);
 
   const handleStartRun = async (payload: {
     company: string;
@@ -160,39 +169,18 @@ export default function App() {
     }
   };
 
-  const handleExecuteAction = async (stepId: string, actor: string) => {
+  const handleSyncCrm = async () => {
     if (!selectedRunId) return;
-    setSubmittingBda(true);
-    setBdaError(null);
+    setSyncingCrm(true);
+    setCrmMessage(null);
     try {
-      await api.executeAction(selectedRunId, stepId, actor);
+      const res = await api.syncToCrm(selectedRunId);
+      setCrmMessage({ ok: true, text: res.message });
       await loadRunBundle(selectedRunId);
     } catch (err) {
-      setBdaError(err instanceof Error ? err.message : "Failed to execute ActionGate step");
+      setCrmMessage({ ok: false, text: err instanceof Error ? err.message : "Failed to sync to CRM" });
     } finally {
-      setSubmittingBda(false);
-    }
-  };
-
-  const handleSubmitBda = async (payload: {
-    decision: "APPROVE" | "REJECT" | "REQUEST_MODIFICATIONS";
-    actor: string;
-    comments: string;
-    rework_stage: string | null;
-    next_step_decisions: Record<string, boolean>;
-  }) => {
-    if (!selectedRunId) return;
-    setSubmittingBda(true);
-    setBdaError(null);
-    try {
-      await api.submitBdaDecision(selectedRunId, payload);
-      const updatedRuns = await api.listRuns();
-      setRuns(updatedRuns);
-      await loadRunBundle(selectedRunId);
-    } catch (err) {
-      setBdaError(err instanceof Error ? err.message : "Failed to submit BDA decision");
-    } finally {
-      setSubmittingBda(false);
+      setSyncingCrm(false);
     }
   };
 
@@ -215,7 +203,7 @@ export default function App() {
                 Customer Discovery Engine
               </h1>
               <p className="text-[11px] text-slate-500">
-                Multi-Agent Research, ICP Qualification &amp; BDA Governance Workbench
+                Multi-Agent Prospect Research, Client Discovery &amp; ICP Qualification
               </p>
             </div>
           </div>
@@ -253,7 +241,26 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setShowLauncher(true)}
+              onClick={() => {
+                setShowClientFinder(true);
+                setShowLauncher(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-xs transition ${
+                showClientFinder
+                  ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5" />
+              Client Finder
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowLauncher(true);
+                setShowClientFinder(false);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -274,14 +281,16 @@ export default function App() {
 
           <div className="space-y-2">
             {runs.map((r) => {
-              const active = !showLauncher && selectedRunId === r.run_id;
+              const active = !showLauncher && !showClientFinder && selectedRunId === r.run_id;
               return (
                 <button
                   key={r.run_id}
                   type="button"
                   onClick={() => {
                     setSelectedRunId(r.run_id);
+                    setCrmMessage(null);
                     setShowLauncher(false);
+                    setShowClientFinder(false);
                   }}
                   className={`w-full rounded-xl border p-3.5 text-left transition ${
                     active
@@ -303,7 +312,7 @@ export default function App() {
                   <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-slate-400">
                     <span>{r.run_id}</span>
                     <span>
-                      {r.stages_approved}/{r.total_stages} stages
+                      {r.stages_completed}/{r.total_stages} stages
                     </span>
                   </div>
                 </button>
@@ -326,7 +335,21 @@ export default function App() {
             </div>
           )}
 
-          {showLauncher || !selectedRunId ? (
+          {showClientFinder ? (
+            <ClientDiscoveryPanel
+              health={health}
+              initialCompany={clientFinderSeed.company}
+              initialWebsite={clientFinderSeed.website}
+              initialCompanyId={clientFinderSeed.companyId}
+              onOpenCdeRun={(rid) => {
+                setSelectedRunId(rid);
+                setShowClientFinder(false);
+                setShowLauncher(false);
+                setActiveTab("overview");
+              }}
+              onRunsUpdated={refreshAll}
+            />
+          ) : showLauncher || !selectedRunId ? (
             <NewRunPanel
               health={health}
               icp={icp}
@@ -334,6 +357,10 @@ export default function App() {
               error={launchError}
               onStartRun={handleStartRun}
               onCancel={selectedRunId ? () => setShowLauncher(false) : undefined}
+              onOpenClientFinder={() => {
+                setShowClientFinder(true);
+                setShowLauncher(false);
+              }}
             />
           ) : loadingRun && !runDetail ? (
             <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
@@ -364,20 +391,43 @@ export default function App() {
                     </div>
                     {runDetail.instruction && (
                       <p className="mt-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
-                        <span className="font-semibold text-slate-700">Instruction:</span>{" "}
+                        <span className="font-semibold text-slate-700">Note:</span>{" "}
                         {runDetail.instruction}
                       </p>
                     )}
                   </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("clients")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <Briefcase className="h-3.5 w-3.5" />
+                      Find Clients
+                    </button>
+                    <button
+                      type="button"
+                      disabled={launching}
+                      onClick={() =>
+                        void handleStartRun({
+                          company: runDetail.company,
+                          website: runDetail.website,
+                          instruction: runDetail.instruction || `Fresh research for ${runDetail.company}`,
+                          company_id: runDetail.company_id || "",
+                          city: runDetail.city || "",
+                          industry: runDetail.industry || "",
+                          research_provider: runDetail.research_provider || "",
+                          force_refresh: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${launching ? "animate-spin" : ""}`} />
+                      {launching ? "Re-running..." : "Re-run Fresh"}
+                    </button>
+                  </div>
                 </div>
               </div>
-
-              {/* Pipeline Stepper */}
-              <PipelineStepper
-                run={runDetail}
-                selectedStage={activeTab === "trace" ? selectedStage : null}
-                onSelectStage={handleSelectStageFromStepper}
-              />
 
               {/* Navigation Tabs */}
               <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-1">
@@ -385,14 +435,13 @@ export default function App() {
                   active={activeTab === "overview"}
                   onClick={() => setActiveTab("overview")}
                   icon={<FileText className="h-3.5 w-3.5" />}
-                  label="Overview & Report"
+                  label="Prospect Brief"
                 />
                 <TabButton
-                  active={activeTab === "bda"}
-                  onClick={() => setActiveTab("bda")}
-                  icon={<UserCheck className="h-3.5 w-3.5" />}
-                  label="BDA Decision Gate"
-                  badge={runDetail.status === "AWAITING_BDA" ? "Action" : undefined}
+                  active={activeTab === "clients"}
+                  onClick={() => setActiveTab("clients")}
+                  icon={<Briefcase className="h-3.5 w-3.5" />}
+                  label="Clients"
                 />
                 <TabButton
                   active={activeTab === "qualification"}
@@ -410,13 +459,13 @@ export default function App() {
                   active={activeTab === "evidence"}
                   onClick={() => setActiveTab("evidence")}
                   icon={<ShieldCheck className="h-3.5 w-3.5" />}
-                  label="Claims & Evidence"
+                  label="Evidence"
                 />
                 <TabButton
                   active={activeTab === "trace"}
                   onClick={() => setActiveTab("trace")}
                   icon={<Activity className="h-3.5 w-3.5" />}
-                  label="Stages & Trace"
+                  label="Pipeline Trace"
                 />
               </div>
 
@@ -427,31 +476,48 @@ export default function App() {
                   report={report}
                   reportError={reportError}
                   metrics={metrics}
-                  onOpenBdaGate={() => setActiveTab("bda")}
-                />
-              )}
-              {activeTab === "bda" && (
-                <BdaGateTab
-                  run={runDetail}
-                  submitting={submittingBda}
-                  error={bdaError}
-                  onSubmitDecision={handleSubmitBda}
-                  onExecuteAction={handleExecuteAction}
+                  syncingCrm={syncingCrm}
+                  crmMessage={crmMessage}
+                  onSyncCrm={handleSyncCrm}
                 />
               )}
               {activeTab === "qualification" && <QualificationTab run={runDetail} />}
               {activeTab === "decision_makers" && <DecisionMakersTab run={runDetail} />}
+              {activeTab === "clients" && (
+                <ClientDiscoveryPanel
+                  health={health}
+                  initialCompany={runDetail.company}
+                  initialWebsite={runDetail.website}
+                  initialCompanyId={runDetail.company_id || ""}
+                  parentCdeRunId={runDetail.run_id}
+                  embedded
+                  onOpenCdeRun={(rid) => {
+                    setSelectedRunId(rid);
+                    setShowClientFinder(false);
+                    setShowLauncher(false);
+                    setActiveTab("overview");
+                  }}
+                  onRunsUpdated={refreshAll}
+                />
+              )}
               {activeTab === "evidence" && (
                 <ClaimsEvidenceTab run={runDetail} evidenceDocs={evidenceDocs} />
               )}
               {activeTab === "trace" && (
-                <TraceStagesTab
-                  run={runDetail}
-                  trace={trace}
-                  metrics={metrics}
-                  selectedStage={selectedStage}
-                  onSelectStage={setSelectedStage}
-                />
+                <div className="space-y-5">
+                  <PipelineStepper
+                    run={runDetail}
+                    selectedStage={selectedStage}
+                    onSelectStage={handleSelectStageFromStepper}
+                  />
+                  <TraceStagesTab
+                    run={runDetail}
+                    trace={trace}
+                    metrics={metrics}
+                    selectedStage={selectedStage}
+                    onSelectStage={setSelectedStage}
+                  />
+                </div>
               )}
             </>
           ) : null}

@@ -1,4 +1,4 @@
-"""Evaluation metrics computed from the persisted workflow state and event trace. Nothing here is estimated or hard-coded."""
+"""Evaluation metrics computed from the persisted workflow state and event trace."""
 from __future__ import annotations
 
 import random
@@ -8,7 +8,7 @@ from .agents.base import AgentContext, verify_claims
 from .agents.extract import GENERAL_REQUIRED_TOPICS, REQUIRED_TOPICS
 from .agents.qualification import score_icp, total
 from .icp import is_sarvam_target
-from .schemas import STAGES, Claim, ClaimKind, WorkflowState
+from .schemas import STAGES, Claim, WorkflowState
 
 
 def qualification_consistency(ctx: AgentContext, n: int = 5, seed: int = 7) -> dict:
@@ -47,13 +47,10 @@ def compute_metrics(wf: WorkflowState, events: list[dict], ctx: AgentContext, ll
     stages = [wf.stages[s] for s in STAGES if s in wf.stages]
     attempts = [a for st in stages for a in st.attempts]
     ok_attempts = [a for a in attempts if a.output is not None and a.error is None]
-    reviews = [a.review for a in attempts if a.review]
-    first_reviews = [st.attempts[0].review for st in stages if st.attempts and st.attempts[0].review]
     ran = [st for st in stages if st.attempts]
-    reworked = [st for st in ran if len(st.attempts) > 1]
-    approved = [st for st in stages if st.status == "APPROVED"]
+    completed = [st for st in stages if st.status == "COMPLETED"]
 
-    # independent re-verification of every FACT claim in the approved discovery/research outputs
+    # independent re-verification of every FACT claim in discovery/research outputs
     facts = bad = 0
     for s in ("discovery", "research"):
         out = wf.stages[s].approved_output if s in wf.stages else None
@@ -68,18 +65,18 @@ def compute_metrics(wf: WorkflowState, events: list[dict], ctx: AgentContext, ll
     res = wf.stages["research"].approved_output
     topics = set(res["topics_covered"]) if res else set()
     req_topics = set(REQUIRED_TOPICS if is_sarvam_target(ctx.company, ctx.website) else GENERAL_REQUIRED_TOPICS)
-    used_sources = {c["evidence"][0]["source_id"] for s in ("discovery", "research") if wf.stages[s].approved_output for c in wf.stages[s].approved_output["claims"]}
-    first_unsupported = sum(1 for r in first_reviews for i in r.issues if i.code.startswith("UNSUPPORTED") or i.code in ("UNKNOWN_SOURCE", "URL_MISMATCH"))
+    used_sources = {
+        c["evidence"][0]["source_id"]
+        for s in ("discovery", "research")
+        if wf.stages[s].approved_output
+        for c in wf.stages[s].approved_output["claims"]
+    }
 
     m = {
         "agent_task_success_rate": round(len(ok_attempts) / len(attempts), 3) if attempts else None,
-        "review_approval_rate": round(sum(r.decision.value == "APPROVED" for r in reviews) / len(reviews), 3) if reviews else None,
-        "first_pass_approval_rate": round(sum(r.decision.value == "APPROVED" for r in first_reviews) / len(first_reviews), 3) if first_reviews else None,
-        "rework_rate": round(len(reworked) / len(ran), 3) if ran else None,
         "total_retries": len(attempts) - len(ran),
         "attempts_per_stage": {st.name: len(st.attempts) for st in stages},
         "unsupported_claim_rate": round(bad / facts, 4) if facts else None,
-        "unsupported_claim_issues_at_first_review": first_unsupported,
         "fact_claims_reverified": facts,
         "source_coverage": {
             "fact_claims_with_verified_quote": f"{facts - bad}/{facts}",
@@ -87,15 +84,16 @@ def compute_metrics(wf: WorkflowState, events: list[dict], ctx: AgentContext, ll
             "corroboration_rate": round(corroborated / len(items), 3) if items else None,
             "distinct_sources_cited": f"{len(used_sources)}/{len(ctx.store.docs)}",
         },
-        "research_completeness": {"topics_covered": f"{len(topics & req_topics)}/{len(req_topics)}",
-                                  "ratio": round(len(topics & req_topics) / len(req_topics), 3),
-                                  "missing": sorted(req_topics - topics)},
-        "workflow_completed": wf.status in ("AWAITING_BDA", "APPROVED_BY_BDA", "REJECTED_BY_BDA"),
-        "stages_approved": f"{len(approved)}/{len(STAGES)}",
+        "research_completeness": {
+            "topics_covered": f"{len(topics & req_topics)}/{len(req_topics)}",
+            "ratio": round(len(topics & req_topics) / len(req_topics), 3),
+            "missing": sorted(req_topics - topics),
+        },
+        "workflow_completed": wf.status == "COMPLETED",
+        "stages_completed": f"{len(completed)}/{len(STAGES)}",
         "latency_seconds": {
             "per_stage_work": {st.name: round(sum(a.work_seconds for a in st.attempts), 4) for st in stages},
-            "per_stage_review": {st.name: round(sum(a.review_seconds for a in st.attempts), 4) for st in stages},
-            "total_agent_seconds": round(sum(a.work_seconds + a.review_seconds for a in attempts), 4),
+            "total_agent_seconds": round(sum(a.work_seconds for a in attempts), 4),
             "wall_clock_seconds": round(wall_seconds, 3) if wall_seconds is not None else None,
         },
     }
@@ -109,7 +107,9 @@ def compute_metrics(wf: WorkflowState, events: list[dict], ctx: AgentContext, ll
         if wf.llm_calls
         else (llm_usage.cost(ctx.settings.price_in_per_mtok, ctx.settings.price_out_per_mtok) if llm_usage else 0.0)
     )
-    m["tokens_and_cost"] = ({"llm_calls": 0, "note": "No LLM provider was configured; all agent logic was deterministic, so tokens and cost are zero by construction."}
-                            if calls == 0 else {"llm_calls": calls, "input_tokens": in_tok, "output_tokens": out_tok,
-                                                "estimated_cost_usd": cost_est})
+    m["tokens_and_cost"] = (
+        {"llm_calls": 0, "note": "No LLM provider was configured; all agent logic was deterministic, so tokens and cost are zero by construction."}
+        if calls == 0
+        else {"llm_calls": calls, "input_tokens": in_tok, "output_tokens": out_tok, "estimated_cost_usd": cost_est}
+    )
     return m

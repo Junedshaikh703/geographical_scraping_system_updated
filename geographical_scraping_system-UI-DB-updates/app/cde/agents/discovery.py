@@ -1,4 +1,4 @@
-"""Stage 1: Company Discovery Agent + its dedicated Discovery Review Agent."""
+"""Stage 1: Company Discovery Agent."""
 from __future__ import annotations
 
 import re
@@ -8,7 +8,7 @@ from app.config import get_industry_config
 
 from ..icp import GENERAL_ICP_CAPABILITIES, GENERAL_RULES, is_sarvam_target, resolve_icp_profile
 from ..schemas import Claim, DiscoveryOutput, Issue, Opportunity
-from .base import AgentContext, ReviewAgent, WorkingAgent, verify_claims
+from .base import AgentContext, WorkingAgent
 from .extract import (
     GENERAL_REQUIRED_TOPICS,
     GENERAL_TOPICS,
@@ -36,8 +36,16 @@ def domain(url: str) -> str:
 
 
 def drop_flagged(claims: list[Claim], feedback: list[Issue]) -> list[Claim]:
-    bad = {i.claim_id for i in feedback if i.claim_id and i.code in {"UNSUPPORTED_CLAIM", "UNSUPPORTED_QUOTE", "URL_MISMATCH", "UNKNOWN_SOURCE"}}
-    return [c for c in claims if c.id not in bad]
+    bad = {i.claim_id for i in feedback if i.claim_id and i.code in {"UNSUPPORTED_CLAIM", "UNSUPPORTED_QUOTE", "URL_MISMATCH", "UNKNOWN_SOURCE", "LLM_SEMANTIC_UNSUPPORTED"}}
+    sem_msgs = [(i.message or "").lower() for i in feedback if i.code == "LLM_SEMANTIC_UNSUPPORTED" and i.message]
+    out: list[Claim] = []
+    for c in claims:
+        if c.id in bad:
+            continue
+        if sem_msgs and any(c.id.lower() in m or (len(c.text) >= 18 and c.text[:40].lower() in m) for m in sem_msgs):
+            continue
+        out.append(c)
+    return out
 
 
 class DiscoveryAgent(WorkingAgent):
@@ -194,58 +202,3 @@ class DiscoveryAgent(WorkingAgent):
             company_name=ctx.company, official_website=ctx.website, industry=industry, business_model=business_model,
             claims=claims, products=products, opportunities=opps, missing_information=missing,
             sources_used=sorted({c.evidence[0].source_id for c in claims}))
-
-
-class DiscoveryReviewAgent(ReviewAgent):
-    name, stage = "discovery_review_agent", "discovery"
-
-    def check(self, ctx: AgentContext, out: DiscoveryOutput):
-        sarvam = is_sarvam_target(ctx.company, ctx.website)
-        issues: list[Issue] = []
-        passed: list[str] = []
-        # 1. correct company?
-        if out.company_name.strip().lower() != ctx.company.strip().lower():
-            issues.append(Issue(code="WRONG_COMPANY", severity="critical", message=f"Output is about {out.company_name!r}, target is {ctx.company!r}."))
-        else:
-            passed.append("company_name_matches_target")
-        if domain(out.official_website) != domain(ctx.website):
-            issues.append(Issue(code="WRONG_WEBSITE", severity="critical", message=f"Website {out.official_website} != target {ctx.website}."))
-        else:
-            passed.append("website_matches_target")
-        # 2. an official source must back the identification (recomputed from the store, not trusted from the agent)
-        site = domain(ctx.website)
-        off = [d for d in ctx.store.official() if domain(d.url).endswith(site)]
-        if not off:
-            issues.append(Issue(code="NO_OFFICIAL_SOURCE", severity="critical", message=f"Evidence store has no official source on {site}; identification cannot be confirmed."))
-        elif not any(s in {d.source_id for d in off} for s in out.sources_used):
-            issues.append(Issue(code="OFFICIAL_SOURCE_NOT_USED", severity="major", message="Discovery output cites no official-domain source."))
-        else:
-            passed.append("official_source_used")
-        # 3. claims verified against store
-        ci, facts, ok = verify_claims(out.claims, ctx)
-        issues += ci
-        if facts and ok == facts:
-            passed.append("all_fact_claims_verified")
-        # 4. sufficiency
-        if out.industry == "UNKNOWN" or out.business_model == "UNKNOWN":
-            issues.append(Issue(code="INSUFFICIENT_PROFILE", severity="major", message="Industry or business model is UNKNOWN although official sources exist." if off else "Industry/business model unknown."))
-        else:
-            passed.append("industry_and_business_model_present")
-        min_products = 2 if sarvam else 1
-        if len(out.products) < min_products:
-            issues.append(Issue(code="INSUFFICIENT_PRODUCTS", severity="major", message=f"Only {len(out.products)} product(s) identified; need at least {min_products}."))
-        else:
-            passed.append("products_identified")
-        store_text = " ".join(d.text for d in ctx.store.docs.values())
-        for p in out.products:
-            if not re.search(rf"\b{re.escape(p)}\b", store_text, 0 if sarvam else re.I):
-                issues.append(Issue(code="UNSUPPORTED_PRODUCT", severity="critical", message=f"Product {p!r} appears in no retrieved source."))
-        if not out.opportunities:
-            issues.append(Issue(code="NO_OPPORTUNITY_HYPOTHESES", severity="major", message="No opportunity hypotheses supplied."))
-        have = {c.id for c in out.claims}
-        for o in out.opportunities:
-            if any(b not in have for b in o.basis_claim_ids):
-                issues.append(Issue(code="DANGLING_BASIS", severity="major", message=f"Opportunity {o.id} cites claims missing from the output."))
-            if not o.counter_considerations.strip():
-                issues.append(Issue(code="NO_COUNTER_CONSIDERATION", severity="major", message=f"Opportunity {o.id} lists no counter-considerations."))
-        return issues, passed

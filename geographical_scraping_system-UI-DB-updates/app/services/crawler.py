@@ -29,7 +29,10 @@ TARGET_PAGE_PATTERNS = {
     "contact": re.compile(r"(contact|reach-us|get-in-touch|locations|branches|offices|connect)", re.I),
     "about": re.compile(r"(about|who-we-are|company|agency|our-story|team|leadership)", re.I),
     "services": re.compile(r"(services|what-we-do|solutions|expertise|capabilities|offerings)", re.I),
-    "case_studies": re.compile(r"(case-studies|portfolio|clients|work)", re.I),
+    "case_studies": re.compile(
+        r"(case-stud|portfolio|our-clients|clients|customers|testimonials|projects|brands|success-stories|featured-work|showcase|partners|\bwork\b)",
+        re.I,
+    ),
 }
 
 _SESSION = requests.Session()
@@ -121,6 +124,7 @@ class CrawledPage:
 def crawl_website(
     start_url: str,
     max_pages: int = CRAWLER_MAX_PAGES_PER_DOMAIN,
+    priority_types: tuple[str, ...] = ("contact",),
 ) -> dict[str, Any]:
     """Crawl permitted company website pages starting at homepage and following business links."""
     start_norm = normalize_url(start_url)
@@ -165,6 +169,13 @@ def crawl_website(
             if pages_crawled == 0:
                 result["status"] = "failed"
                 result["error"] = f"Connection failed: {exc}"
+                return result
+            continue
+
+        if resp is None:
+            if pages_crawled == 0:
+                result["status"] = "failed"
+                result["error"] = "Connection failed: no HTTP response received"
                 return result
             continue
 
@@ -222,7 +233,7 @@ def crawl_website(
 
                 if discovered_type:
                     queued_urls.add(target_norm)
-                    if discovered_type == "contact":
+                    if discovered_type in priority_types:
                         queue.insert(0, (target_norm, discovered_type, depth + 1))
                     else:
                         queue.append((target_norm, discovered_type, depth + 1))

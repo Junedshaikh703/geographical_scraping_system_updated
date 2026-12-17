@@ -5,17 +5,20 @@ import {
   AlertOctagon,
   AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   FileText,
-  Lock,
+  Send,
   ShieldAlert,
-  UserCheck,
 } from "lucide-react";
 import {
   getStageOutput,
+  type DecisionMakerOutput,
+  type DiscoveryOutput,
   type QualificationOutput,
   type ReportResponse,
+  type ResearchOutput,
   type RunMetrics,
   type VerificationOutput,
   type WorkflowDetail,
@@ -26,7 +29,9 @@ interface ReportOverviewTabProps {
   report: ReportResponse | null;
   reportError: string | null;
   metrics: RunMetrics | null;
-  onOpenBdaGate: () => void;
+  syncingCrm: boolean;
+  crmMessage: { ok: boolean; text: string } | null;
+  onSyncCrm: () => Promise<void>;
 }
 
 export function ReportOverviewTab({
@@ -34,14 +39,17 @@ export function ReportOverviewTab({
   report,
   reportError,
   metrics,
-  onOpenBdaGate,
+  syncingCrm,
+  crmMessage,
+  onSyncCrm,
 }: ReportOverviewTabProps) {
   const [copied, setCopied] = useState(false);
 
+  const disc = getStageOutput<DiscoveryOutput>(run, "discovery");
+  const res = getStageOutput<ResearchOutput>(run, "research");
+  const dm = getStageOutput<DecisionMakerOutput>(run, "decision_makers");
   const qual = getStageOutput<QualificationOutput>(run, "qualification");
   const ver = getStageOutput<VerificationOutput>(run, "verification");
-  const approvedStages = Object.values(run.stages).filter((s) => s.status === "APPROVED").length;
-  const totalStages = Object.keys(run.stages).length;
   const conflictsCount = ver?.conflicts?.length ?? 0;
 
   const handleCopy = async () => {
@@ -62,142 +70,131 @@ export function ReportOverviewTab({
     URL.revokeObjectURL(url);
   };
 
+  const lastCrmSync = run.executed_actions?.length
+    ? run.executed_actions[run.executed_actions.length - 1]
+    : null;
+
   return (
     <div className="space-y-5">
-      {/* KPI summary cards */}
+      {/* Practical Sales Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">ICP Qualification Score</div>
+          <div className="text-xs font-medium text-slate-500">ICP Fit Score</div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-slate-900">
-              {qual ? `${qual.total_score.toFixed(1)}` : "—"}
+              {qual ? `${qual.total_score.toFixed(0)}` : "—"}
             </span>
             <span className="text-xs text-slate-400">/ 100</span>
           </div>
           <div className="mt-1 truncate font-mono text-[11px] font-medium text-indigo-700">
-            {qual?.tier ?? "Not qualified"}
-            {run.priority_band ? ` · ${run.priority_band} (${run.unified_priority_score?.toFixed(0) ?? "—"})` : ""}
+            {qual?.tier ?? "Incomplete run"}
+            {run.priority_band && run.priority_band !== "UNRESEARCHED"
+              ? ` · ${run.priority_band}`
+              : ""}
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Pipeline Stages Passed</div>
+          <div className="text-xs font-medium text-slate-500">Industry &amp; Offerings</div>
+          <div className="mt-1.5 truncate text-sm font-bold text-slate-900">
+            {disc?.industry || run.industry || "General B2B"}
+          </div>
+          <div className="mt-1 truncate text-xs text-slate-500">
+            {disc?.products?.length
+              ? disc.products.slice(0, 3).join(", ")
+              : "See details below"}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="text-xs font-medium text-slate-500">Decision Makers</div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">{approvedStages}</span>
-            <span className="text-xs text-slate-400">/ {totalStages} stages</span>
+            <span className="text-2xl font-bold text-slate-900">{dm?.people?.length ?? 0}</span>
+            <span className="text-xs text-slate-400">identified</span>
           </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {metrics ? `First-pass approval: ${Math.round((metrics.first_pass_approval_rate ?? 0) * 100)}%` : "Review-gated"}
+          <div className="mt-1 truncate text-xs text-slate-500">
+            {dm?.people?.[0] ? dm.people[0].name : "None published on crawled pages"}
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Verified Fact Claims</div>
+          <div className="text-xs font-medium text-slate-500">Evidence &amp; Conflicts</div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-slate-900">
-              {metrics?.source_coverage.fact_claims_with_verified_quote ?? "—"}
+              {metrics?.source_coverage.fact_claims_with_verified_quote ??
+                (disc?.claims?.length ?? 0) + (res?.claims?.length ?? 0)}
             </span>
+            <span className="text-xs text-slate-400">cited facts</span>
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            {metrics
-              ? `2+ source corroboration: ${metrics.source_coverage.claims_corroborated_by_2plus_sources}`
-              : "Quote-entailed"}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Conflicts & Warnings</div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className={`text-2xl font-bold ${conflictsCount > 0 ? "text-amber-700" : "text-slate-900"}`}>
-              {conflictsCount}
-            </span>
-            <span className="text-xs text-slate-400">source conflicts</span>
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {run.open_issues.length} open issue{run.open_issues.length === 1 ? "" : "s"}
+            {conflictsCount === 0
+              ? "No source conflicts"
+              : `${conflictsCount} source conflict(s) flagged`}
           </div>
         </div>
       </div>
 
-      {/* BDA Action Callout */}
-      {run.status === "AWAITING_BDA" && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50/80 px-5 py-4">
-          <div className="flex items-start gap-3">
-            <UserCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-            <div>
-              <div className="text-sm font-semibold text-amber-950">
-                Final Action Review Passed — Awaiting Your BDA Decision
-              </div>
-              <p className="mt-0.5 text-xs text-amber-800">
-                Review the cited report below, verify unresolved conflicts and next steps, then approve, request modifications, or reject in the BDA Gate.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenBdaGate}
-            className="rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-amber-700"
-          >
-            Open BDA Decision Gate
-          </button>
+      {/* CRM Sync Feedback */}
+      {crmMessage && (
+        <div
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs ${
+            crmMessage.ok
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{crmMessage.text}</span>
         </div>
       )}
 
-      {/* Open Issues / Warnings */}
-      {run.open_issues.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <AlertTriangle className="h-4 w-4 text-amber-600" />
-            {run.status === "NEEDS_HUMAN_REVIEW" || run.status === "FAILED"
-              ? "Blocking Issues Halting Pipeline"
-              : "Final Review Warnings & Caveats"}
+      {/* Failure Issues (only shown when failed) */}
+      {run.status === "FAILED" && run.open_issues.length > 0 && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4 shadow-xs">
+          <div className="flex items-center gap-2 text-xs font-semibold text-rose-950">
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+            Discovery run failed — click &ldquo;Re-run Fresh&rdquo; above to retry
           </div>
-          <div className="mt-3 space-y-2">
+          <div className="mt-2 space-y-1.5">
             {run.open_issues.map((issue, idx) => (
-              <div
-                key={`${issue.code}-${idx}`}
-                className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs ${
-                  issue.severity === "critical"
-                    ? "border-rose-200 bg-rose-50 text-rose-900"
-                    : issue.severity === "major"
-                      ? "border-orange-200 bg-orange-50 text-orange-900"
-                      : "border-amber-200 bg-amber-50/70 text-amber-900"
-                }`}
-              >
-                <span className="mt-0.5 shrink-0 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase">
-                  {issue.severity}
-                </span>
-                <div>
-                  <span className="font-mono font-semibold">{issue.code}</span>: {issue.message}
-                </div>
+              <div key={`${issue.code}-${idx}`} className="text-xs text-rose-900">
+                <span className="font-mono font-semibold">{issue.code}</span>: {issue.message}
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Report Content or Blocked Notice */}
+      {/* Report Content OR Partial Findings Preview */}
       {report ? (
         <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
-            <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-3.5">
+            <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-indigo-600" />
-              <span className="text-sm font-semibold text-slate-900">Cited Discovery Report</span>
-              {run.status !== "APPROVED_BY_BDA" && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                  <Lock className="h-3 w-3" />
-                  Draft pending BDA approval
+              <span className="text-sm font-semibold text-slate-900">Prospect Research Report</span>
+              {lastCrmSync && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                  Last synced {new Date(lastCrmSync.executed_at).toLocaleTimeString()}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncingCrm || run.status !== "COMPLETED"}
+                onClick={() => void onSyncCrm()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {syncingCrm ? "Syncing..." : "Sync to CRM"}
+              </button>
               <button
                 type="button"
                 onClick={handleCopy}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? "Copied" : "Copy Markdown"}
+                {copied ? "Copied" : "Copy"}
               </button>
               <button
                 type="button"
@@ -205,7 +202,7 @@ export function ReportOverviewTab({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export .md
+                Download .md
               </button>
             </div>
           </div>
@@ -215,21 +212,51 @@ export function ReportOverviewTab({
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-6">
-          <div className="flex items-start gap-3">
-            {run.status === "FAILED" ? (
-              <AlertOctagon className="mt-0.5 h-5 w-5 text-rose-600" />
-            ) : (
-              <ShieldAlert className="mt-0.5 h-5 w-5 text-orange-600" />
-            )}
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Report Withheld by Supervisor Gate ({run.status})
-              </h3>
-              <p className="mt-1 text-xs text-slate-700">
-                {reportError ??
-                  "The discovery report is only released after all 6 stages and Final Action Review pass."}
-              </p>
+        <div className="space-y-4">
+          {disc && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+              <h3 className="text-sm font-semibold text-slate-900">Collected Company Summary (Partial)</h3>
+              <p className="mt-1.5 text-xs text-slate-600">{disc.business_model}</p>
+              {disc.products.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {disc.products.map((p) => (
+                    <span
+                      key={p}
+                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700"
+                    >
+                      {p}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {res?.opportunities && res.opportunities.length > 0 && (
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                  <div className="text-xs font-semibold text-slate-700">Identified Opportunities</div>
+                  {res.opportunities.map((o) => (
+                    <div key={o.id} className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
+                      <strong>{o.title}:</strong> {o.rationale}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
+            <div className="flex items-start gap-3">
+              {run.status === "FAILED" ? (
+                <AlertOctagon className="mt-0.5 h-5 w-5 text-rose-600" />
+              ) : (
+                <ShieldAlert className="mt-0.5 h-5 w-5 text-sky-600" />
+              )}
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Full report not generated yet ({run.status})
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  {reportError ?? "Click 'Re-run Fresh' above to complete all stages and generate the full report."}
+                </p>
+              </div>
             </div>
           </div>
         </div>

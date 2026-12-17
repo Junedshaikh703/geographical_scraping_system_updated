@@ -254,6 +254,15 @@ def main():
                 sheets_data.append(("CDE Research Runs", cde_h, cde_r))
         except Exception:
             pass
+        try:
+            cli_h, cli_r = get_table_data(
+                conn,
+                "(SELECT client_id, parent_company_name, parent_website, client_name, client_website, client_industry, service_provided, relationship_type, evidence_type, evidence_url, evidence_snippet, confidence, extraction_method, enrichment_status, client_phone, client_email, client_city, client_contact_person, client_contact_role, client_company_id, client_cde_run_id, updated_at FROM company_clients ORDER BY confidence DESC, updated_at DESC) AS clients",
+            )
+            if cli_r:
+                sheets_data.append(("Discovered Clients", cli_h, cli_r))
+        except Exception:
+            pass
 
         # 1. Master Multi-sheet Excel (companies_leads.xlsx & all_discovery_data.xlsx)
         master_xlsx = DATA_DIR / "companies_leads.xlsx"

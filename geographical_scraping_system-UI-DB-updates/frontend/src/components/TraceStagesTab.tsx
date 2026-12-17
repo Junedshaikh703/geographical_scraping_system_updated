@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, CheckCircle2, ChevronDown, ChevronRight, Gauge, Terminal, XCircle } from "lucide-react";
+import { Activity, ChevronDown, ChevronRight, Gauge, Terminal } from "lucide-react";
 import {
   PIPELINE_STAGES,
   STAGE_LABELS,
@@ -45,7 +45,7 @@ export function TraceStagesTab({
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            Stage Attempts & Reviews
+            Stage Outputs
           </button>
           <button
             type="button"
@@ -102,8 +102,8 @@ export function TraceStagesTab({
                     {STAGE_LABELS[selectedStage] ?? selectedStage}
                   </h3>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {stageState.attempts.length} attempt(s) · Max retries: {stageState.max_retries}
-                    {stageState.failure_reason ? ` · Failure: ${stageState.failure_reason}` : ""}
+                    {stageState.attempts.length} run(s)
+                    {stageState.failure_reason ? ` · Error: ${stageState.failure_reason}` : ""}
                   </p>
                 </div>
                 <StageStatusBadge status={stageState.status} />
@@ -115,71 +115,15 @@ export function TraceStagesTab({
                   return (
                     <div key={att.n} className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-900">Attempt #{att.n}</span>
-                          {att.review && (
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                                att.review.decision === "APPROVED"
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                  : "border-amber-200 bg-amber-50 text-amber-800"
-                              }`}
-                            >
-                              {att.review.decision === "APPROVED" ? (
-                                <CheckCircle2 className="h-3 w-3" />
-                              ) : (
-                                <XCircle className="h-3 w-3" />
-                              )}
-                              {att.review.decision}
-                            </span>
-                          )}
-                        </div>
+                        <span className="font-mono text-xs font-bold text-slate-900">Run #{att.n}</span>
                         <div className="font-mono text-[11px] text-slate-500">
-                          Work: {att.work_seconds}s · Review: {att.review_seconds}s
+                          Duration: {att.work_seconds}s
                         </div>
                       </div>
 
                       {att.error && (
                         <div className="mt-2 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                           Agent Error: {att.error}
-                        </div>
-                      )}
-
-                      {att.review && (
-                        <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-800">
-                              Reviewer: <span className="font-mono">{att.review.reviewer}</span>
-                            </span>
-                            <span className="text-slate-500">{att.review.summary}</span>
-                          </div>
-                          {att.review.checks_passed.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {att.review.checks_passed.map((chk) => (
-                                <span
-                                  key={chk}
-                                  className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700"
-                                >
-                                  ✓ {chk}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {att.review.issues.length > 0 && (
-                            <div className="mt-2 space-y-1">
-                              {att.review.issues.map((iss, i) => (
-                                <div
-                                  key={i}
-                                  className="rounded border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-950"
-                                >
-                                  <span className="font-mono font-semibold">
-                                    [{iss.severity}] {iss.code}
-                                  </span>
-                                  : {iss.message}
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       )}
 
@@ -210,7 +154,7 @@ export function TraceStagesTab({
                   );
                 })}
                 {stageState.attempts.length === 0 && (
-                  <p className="text-xs text-slate-500">No attempts recorded for this stage yet.</p>
+                  <p className="text-xs text-slate-500">No runs recorded for this stage yet.</p>
                 )}
               </div>
             </div>
@@ -228,18 +172,14 @@ export function TraceStagesTab({
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <MetricBox
+                  label="Stages Completed"
+                  value={metrics.stages_completed}
+                />
+                <MetricBox
                   label="Task Success Rate"
                   value={
                     metrics.agent_task_success_rate !== null
                       ? `${Math.round(metrics.agent_task_success_rate * 100)}%`
-                      : "—"
-                  }
-                />
-                <MetricBox
-                  label="First-Pass Approval"
-                  value={
-                    metrics.first_pass_approval_rate !== null
-                      ? `${Math.round(metrics.first_pass_approval_rate * 100)}%`
                       : "—"
                   }
                 />
@@ -259,7 +199,7 @@ export function TraceStagesTab({
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-lg border border-slate-200 p-4 text-xs">
-                  <div className="font-semibold text-slate-900">Source Coverage & Completeness</div>
+                  <div className="font-semibold text-slate-900">Source Coverage &amp; Completeness</div>
                   <dl className="mt-3 space-y-2">
                     <div className="flex justify-between">
                       <dt className="text-slate-500">Fact claims with verified quote</dt>
@@ -289,17 +229,15 @@ export function TraceStagesTab({
                 </div>
 
                 <div className="rounded-lg border border-slate-200 p-4 text-xs">
-                  <div className="font-semibold text-slate-900">Consistency & LLM Cost</div>
+                  <div className="font-semibold text-slate-900">Consistency &amp; LLM Cost</div>
                   <dl className="mt-3 space-y-2">
                     {metrics.qualification_consistency && (
-                      <>
-                        <div className="flex justify-between">
-                          <dt className="text-slate-500">Shuffle consistency ({metrics.qualification_consistency.runs}x)</dt>
-                          <dd className="font-mono font-semibold text-emerald-700">
-                            {metrics.qualification_consistency.consistent ? "Consistent (0 stdev)" : "Variance detected"}
-                          </dd>
-                        </div>
-                      </>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">Shuffle consistency ({metrics.qualification_consistency.runs}x)</dt>
+                        <dd className="font-mono font-semibold text-emerald-700">
+                          {metrics.qualification_consistency.consistent ? "Consistent (0 stdev)" : "Variance detected"}
+                        </dd>
+                      </div>
                     )}
                     <div className="flex justify-between">
                       <dt className="text-slate-500">LLM calls</dt>
@@ -325,13 +263,13 @@ export function TraceStagesTab({
       {subView === "trace" && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">Chronological Audit Trace</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Chronological Event Trace</h3>
             <select
               value={traceFilter}
               onChange={(e) => setTraceFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700"
             >
-              <option value="ALL">All Stages & Events</option>
+              <option value="ALL">All Stages &amp; Events</option>
               {PIPELINE_STAGES.map((st) => (
                 <option key={st} value={st}>
                   Stage: {st}

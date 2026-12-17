@@ -1,32 +1,36 @@
-"""A. Unit tests: every working agent and every review agent, on the REAL Sarvam corpus (no mocks)."""
+"""Unit tests for all 6 working agents on the REAL Sarvam corpus (no mocks)."""
+import re
+from pathlib import Path
+
 import pytest
 
-from app.cde.agents.decision_makers import DecisionMakerAgent, DecisionMakerReviewAgent
-from app.cde.agents.discovery import DiscoveryAgent, DiscoveryReviewAgent
-from app.cde.agents.final_review import FinalActionReviewAgent
-from app.cde.agents.qualification import QualificationAgent, QualificationReviewAgent
-from app.cde.agents.reporting import ReportingAgent, ReportingReviewAgent
-from app.cde.agents.research import ResearchAgent, ResearchReviewAgent
-from app.cde.agents.verification import VerificationAgent, VerificationReviewAgent
+from app.cde.agents.decision_makers import DecisionMakerAgent
+from app.cde.agents.discovery import DiscoveryAgent
+from app.cde.agents.qualification import QualificationAgent
+from app.cde.agents.reporting import ReportingAgent
+from app.cde.agents.research import ResearchAgent
+from app.cde.agents.verification import VerificationAgent
 from app.cde.checks import detect_funding_staleness, detect_role_conflicts
-from app.cde.schemas import STAGE_SCHEMAS, Decision
+from app.cde.schemas import STAGE_SCHEMAS
 
-PAIRS = [("discovery", DiscoveryAgent, DiscoveryReviewAgent), ("research", ResearchAgent, ResearchReviewAgent),
-         ("decision_makers", DecisionMakerAgent, DecisionMakerReviewAgent), ("qualification", QualificationAgent, QualificationReviewAgent),
-         ("verification", VerificationAgent, VerificationReviewAgent), ("reporting", ReportingAgent, ReportingReviewAgent)]
+AGENTS = [
+    ("discovery", DiscoveryAgent),
+    ("research", ResearchAgent),
+    ("decision_makers", DecisionMakerAgent),
+    ("qualification", QualificationAgent),
+    ("verification", VerificationAgent),
+    ("reporting", ReportingAgent),
+]
 
 
-@pytest.mark.parametrize("stage,W,R", PAIRS)
-def test_working_agent_output_validates_and_dedicated_reviewer_approves(stage, W, R, ctx_for):
+@pytest.mark.parametrize("stage,W", AGENTS)
+def test_working_agent_output_validates(stage, W, ctx_for):
     ctx = ctx_for(stage)
-    w, r = W(), R()
-    assert w.stage == r.stage == stage and w is not r and type(w) is not type(r)  # separate responsibilities
+    w = W()
+    assert w.stage == stage
     out = w.run(ctx, [])
     raw = out.model_dump(mode="json")
     STAGE_SCHEMAS[stage].model_validate(raw)
-    res = r.review(ctx, raw)
-    assert res.decision == Decision.APPROVED, [i.model_dump() for i in res.issues]
-    assert res.checks_passed
 
 
 def test_discovery_identifies_company_and_labels_opportunities_as_inference(ctx_for):
@@ -91,22 +95,20 @@ def test_regression_topic_regex_word_boundary(real_store):
     assert not any(c.topic == "funding" and "Evaluations" in c.text for c in pool)
 
 
-def test_report_has_all_sections_and_bda_gated_steps(ctx_for):
+def test_report_has_all_sections_and_next_steps(ctx_for):
     out = ReportingAgent().run(ctx_for("reporting"), [])
     assert all(f"## {s}" in out.markdown for s in out.sections)
-    assert out.next_steps and all(s.requires_bda_approval for s in out.next_steps)
+    assert out.next_steps
+    assert "BDA" not in out.markdown
     assert "@" not in out.markdown
-
-
-def test_final_action_review_passes_real_run(real_run, real_store, settings):
-    from app.cde.agents.base import AgentContext
-    eng, wf = real_run
-    res = FinalActionReviewAgent().review_workflow(wf, AgentContext(wf.company, wf.website, real_store, settings))
-    assert res.ready_for_bda and not res.blocking_issues
-    assert any(w.code == "OPEN_CONFLICTS" for w in res.warnings)
 
 
 def test_role_conflict_detector_negative_case(real_store):
     """No conflict when only one source asserts a CEO."""
     only = real_store.restricted({"S1", "S2"})
     assert detect_role_conflicts(only) == []
+
+
+def test_no_outreach_code_exists_in_package():
+    src = "\n".join(p.read_text() for p in (Path(__file__).resolve().parents[2] / "app" / "cde").glob("**/*.py"))
+    assert not re.search(r"smtplib|sendmail|sendgrid|mailgun|twilio|\.send_message|linkedin\.com/messaging", src, re.I)

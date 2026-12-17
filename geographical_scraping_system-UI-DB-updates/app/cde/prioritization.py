@@ -3,8 +3,8 @@
 Clearly separates:
 1. `lead_quality_score` (0-100): Dakini geographical, contact reachability, and authority readiness.
 2. `cde_score` (0-100): Customer Discovery Engine evidence-grounded ICP fit score.
-3. `unified_priority_score` & `priority_band`: Governed prioritization ranking that never treats
-   fit as proven purchase intent and never promotes unreviewed or conflicted leads into P1.
+3. `unified_priority_score` & `priority_band`: Composite prioritization ranking that caps
+   conflicted leads until source contradictions are checked.
 """
 from __future__ import annotations
 
@@ -23,16 +23,6 @@ def compute_unified_priority(
     s_score = max(0.0, min(100.0, float(scraper_score or 0.0)))
     status = (bda_status or "").strip().upper()
     conflicts = max(0, int(open_conflicts_count or 0))
-
-    if status == "REJECTED_BY_BDA":
-        return {
-            "unified_priority_score": 0.0,
-            "priority_band": "REJECTED",
-            "priority_reason": (
-                f"Rejected at BDA review (scraper={s_score:g}/100, cde={cde_score if cde_score is not None else 'n/a'}). "
-                "Excluded from active prioritization."
-            ),
-        }
 
     if status == "FAILED":
         base = round(s_score * 0.4, 2)
@@ -60,21 +50,15 @@ def compute_unified_priority(
     c_score = max(0.0, min(100.0, float(cde_score)))
     raw_composite = round((0.35 * s_score) + (0.65 * c_score), 2)
 
-    if status == "NEEDS_HUMAN_REVIEW" or conflicts > 0:
+    if conflicts > 0:
         capped = min(raw_composite, 69.9)
-        reasons = []
-        if status == "NEEDS_HUMAN_REVIEW":
-            reasons.append("stage or final review unresolved")
-        if conflicts > 0:
-            reasons.append(f"{conflicts} unresolved source conflict(s)")
         return {
             "unified_priority_score": capped,
-            "priority_band": "REVIEW_REQUIRED",
+            "priority_band": "CONFLICT_CHECK",
             "priority_reason": (
                 f"Composite {raw_composite:g}/100 capped at {capped:g} "
                 f"(35% scraper={s_score:g} + 65% cde={c_score:g} [{cde_tier or 'UNRATED'}]) because "
-                + "; ".join(reasons)
-                + ". Human BDA verification required before outreach."
+                f"{conflicts} source conflict(s) were detected; verify before outreach."
             ),
         }
 
@@ -85,13 +69,12 @@ def compute_unified_priority(
     else:
         band = "P3_NURTURE"
 
-    approval_note = "BDA-approved" if status == "APPROVED_BY_BDA" else "awaiting BDA sign-off"
     extra = f" | Scraper basis: {lead_quality_reason[:120]}" if lead_quality_reason else ""
     return {
         "unified_priority_score": raw_composite,
         "priority_band": band,
         "priority_reason": (
-            f"{band} ({raw_composite:g}/100 = 35% scraper={s_score:g} + 65% cde={c_score:g} [{cde_tier or 'UNRATED'}], "
-            f"{approval_note}). Reflects evidence-backed operational/ICP fit, not verified purchase intent.{extra}"
+            f"{band} ({raw_composite:g}/100 = 35% scraper={s_score:g} + 65% cde={c_score:g} [{cde_tier or 'UNRATED'}]). "
+            f"Reflects evidence-backed operational/ICP fit, not verified purchase intent.{extra}"
         ),
     }

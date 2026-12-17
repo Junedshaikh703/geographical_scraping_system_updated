@@ -274,3 +274,47 @@ BEGIN
     END IF;
 END $$;
 
+-- 12. COMPANY CLIENTS (Discovered downstream clients of a target company)
+CREATE TABLE IF NOT EXISTS public.company_clients (
+    client_id TEXT PRIMARY KEY,
+    parent_company_key TEXT NOT NULL,
+    parent_company_id TEXT DEFAULT '',
+    parent_company_name TEXT NOT NULL,
+    parent_website TEXT DEFAULT '',
+    parent_cde_run_id TEXT DEFAULT '',
+    client_name TEXT NOT NULL,
+    normalized_client_name TEXT NOT NULL,
+    client_website TEXT DEFAULT '',
+    client_industry TEXT DEFAULT '',
+    service_provided TEXT DEFAULT '',
+    relationship_type TEXT DEFAULT 'client',
+    evidence_type TEXT DEFAULT 'case_study_text',
+    evidence_url TEXT DEFAULT '',
+    evidence_snippet TEXT DEFAULT '',
+    confidence NUMERIC DEFAULT 0.7,
+    extraction_method TEXT DEFAULT 'deterministic',
+    enrichment_status TEXT DEFAULT 'discovered',
+    client_company_id TEXT DEFAULT '',
+    client_cde_run_id TEXT DEFAULT '',
+    client_phone TEXT DEFAULT '',
+    client_email TEXT DEFAULT '',
+    client_city TEXT DEFAULT '',
+    client_contact_person TEXT DEFAULT '',
+    client_contact_role TEXT DEFAULT '',
+    tenant_id TEXT DEFAULT 'default',
+    discovered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(parent_company_key, normalized_client_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_comp_clients_parent_id ON public.company_clients(parent_company_id);
+CREATE INDEX IF NOT EXISTS idx_comp_clients_parent_key ON public.company_clients(parent_company_key);
+ALTER TABLE public.company_clients ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow service role full access on company_clients') THEN
+        CREATE POLICY "Allow service role full access on company_clients" ON public.company_clients FOR ALL USING (true);
+    END IF;
+END $$;
+

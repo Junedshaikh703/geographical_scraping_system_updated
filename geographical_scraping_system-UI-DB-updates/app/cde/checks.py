@@ -40,7 +40,7 @@ def detect_role_conflicts(store: EvidenceStore) -> list[Conflict]:
                 values.append(ConflictValue(value=f"{name} is {role}", source_id=sid, url=store.docs[sid].url, quote=line))
             conflicts.append(Conflict(
                 attribute=f"{role} identity", kind="CONTRADICTION", values=values,
-                note=f"Sources assign the {role} title to different people. Not resolved automatically; BDA should confirm before addressing outreach."))
+                note=f"Sources assign the {role} title to different people. Not resolved automatically; confirm before addressing outreach."))
     return conflicts
 
 

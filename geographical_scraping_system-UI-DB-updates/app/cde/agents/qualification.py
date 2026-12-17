@@ -1,4 +1,4 @@
-"""Stage 4: Lead Qualification Agent + its dedicated Qualification Review Agent.
+"""Stage 4: Lead Qualification Agent.
 
 Scoring is a transparent, deterministic rubric. Every criterion cites the FACT claims that earned its points.
 """
@@ -8,7 +8,7 @@ import re
 
 from ..icp import CRITERIA_WEIGHTS, GENERAL_ICP_NAME, ICP_NAME, is_sarvam_target, resolve_icp_profile, tier_for
 from ..schemas import Claim, ClaimKind, CriterionScore, Issue, QualificationOutput
-from .base import AgentContext, ReviewAgent, WorkingAgent
+from .base import AgentContext, WorkingAgent
 
 VENDOR_DEMAND = re.compile(r"\bRFP\b|seeking (?:a )?vendor|procure|vendor selection|tender", re.I)
 
@@ -281,57 +281,3 @@ class QualificationAgent(WorkingAgent):
             icp_name=icp_label, criteria=crit, total_score=t, tier=tier_for(t), fit_gaps=gaps, uncertainties=unc,
             demand_vs_capability_note=(f"The ICP is hypothetical. Fit scores describe where {seller_label} capabilities could map onto {ctx.company}'s observable activity. "
                                        f"They are not evidence of {ctx.company}'s demand; demand is evidenced only where a FACT claim shows {ctx.company} hiring, planning or stating a need."))
-
-
-class QualificationReviewAgent(ReviewAgent):
-    name, stage = "qualification_review_agent", "qualification"
-
-    def check(self, ctx: AgentContext, out: QualificationOutput):
-        _, _, expected_weights = resolve_icp_profile(
-            ctx.company, ctx.website, ctx.industry, ctx.city, ctx.icp_profile or None
-        )
-        issues, passed = [], []
-        by = {c.name: c for c in out.criteria}
-        if set(by) != set(expected_weights) or len(by) != len(out.criteria):
-            issues.append(Issue(code="CRITERIA_MISMATCH", severity="critical", message=f"Criteria {sorted(by)} differ from the ICP definition {sorted(expected_weights)}."))
-        else:
-            passed.append("criteria_match_icp")
-        for c in out.criteria:
-            if c.name in expected_weights and c.weight != expected_weights[c.name]:
-                issues.append(Issue(code="WEIGHT_TAMPERED", severity="critical", message=f"{c.name}: weight {c.weight} != ICP weight {expected_weights[c.name]}."))
-        calc = total(out.criteria)
-        if abs(calc - out.total_score) > 0.05:
-            issues.append(Issue(code="ARITHMETIC_ERROR", severity="critical", message=f"Reported total {out.total_score} != recomputed {calc}."))
-        else:
-            passed.append("arithmetic_correct")
-        if out.tier != tier_for(out.total_score):
-            issues.append(Issue(code="TIER_MISMATCH", severity="major", message=f"Tier {out.tier} inconsistent with score {out.total_score} (expected {tier_for(out.total_score)})."))
-        known = _claims(ctx)
-        for c in out.criteria:
-            if not c.rationale.strip():
-                issues.append(Issue(code="NO_RATIONALE", severity="major", message=f"{c.name} has no rationale."))
-            missing = [b for b in c.basis_claim_ids if b not in known]
-            if missing:
-                issues.append(Issue(code="UNKNOWN_BASIS_CLAIM", severity="critical", message=f"{c.name} cites claims not in approved upstream outputs: {missing[:3]}"))
-            if c.score >= 4 and not any(b in known and known[b].kind == ClaimKind.FACT for b in c.basis_claim_ids):
-                issues.append(Issue(code="UNSUPPORTED_HIGH_SCORE", severity="critical", message=f"{c.name} scored {c.score} with no FACT claim in its basis."))
-            if c.score > 0 and c.name != "use_case_fit" and not c.basis_claim_ids:
-                issues.append(Issue(code="SCORE_WITHOUT_BASIS", severity="major", message=f"{c.name} has points but no cited evidence."))
-        # independent re-score against the rubric
-        crit, _, explicit = score_icp(ctx)
-        for c in crit:
-            got = by.get(c.name)
-            if got and abs(got.score - c.score) > 0.5:
-                issues.append(Issue(code="RUBRIC_DEVIATION", severity="major", message=f"{c.name}: reported {got.score}, rubric re-score gives {c.score}."))
-        uc = by.get("use_case_fit")
-        if uc and not explicit and uc.score > 3:
-            issues.append(Issue(code="DEMAND_NOT_EVIDENCED", severity="critical", message="use_case_fit > 3 without any explicit vendor-demand evidence (capability conflated with demand)."))
-        if "hypothetical" not in out.demand_vs_capability_note.lower():
-            issues.append(Issue(code="ICP_NOT_LABELLED_HYPOTHETICAL", severity="major", message="Note must label the ICP as hypothetical and separate demand from capability."))
-        if not out.fit_gaps or not out.uncertainties:
-            issues.append(Issue(code="NO_GAPS_OR_UNCERTAINTIES", severity="major", message="Fit gaps and uncertainties must be stated."))
-        if all(c.score >= 4.5 for c in out.criteria):
-            issues.append(Issue(code="IMPLAUSIBLY_PERFECT", severity="major", message="Every criterion near maximum; likely uncritical scoring."))
-        if not any(i.severity in ("critical", "major") for i in issues):
-            passed.append("rubric_rescore_consistent")
-        return issues, passed

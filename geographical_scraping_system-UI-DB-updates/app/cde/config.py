@@ -61,9 +61,6 @@ class Settings(BaseSettings):
     runs_dir: str = str(DATA_DIR / "cde_runs")
     default_max_retries: int = 2        # retries after the first attempt
     max_retries: dict[str, int] = Field(default_factory=dict)  # per-stage override
-    review_error_retries: int = 2       # re-runs of a reviewer that itself crashed
-    max_bda_cycles: int = 3
-    max_final_review_reworks: int = 1
     max_claims_per_topic: int = 6
     stale_days: int = 365
 

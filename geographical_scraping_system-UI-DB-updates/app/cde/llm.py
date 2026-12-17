@@ -80,20 +80,52 @@ class GeminiProvider(LLMProvider):
         self.transport = transport
 
     def _complete(self, system: str, user: str) -> tuple[str, int, int]:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        import time
+
+        models_to_try = [self.model]
+        if self.transport is None:
+            for alt in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+                if alt not in models_to_try:
+                    models_to_try.append(alt)
+
         payload = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
         }
-        try:
-            with httpx.Client(transport=self.transport, timeout=25.0) as client:
-                resp = client.post(endpoint, params={"key": self.api_key}, json=payload)
-        except Exception as exc:
-            raise LLMUnavailable(f"Gemini request error: {exc}") from exc
+        last_err = ""
+        resp = None
+        for idx, model_name in enumerate(models_to_try):
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            req_timeout = 20.0 if (idx == 0 and len(models_to_try) > 1) else 30.0
+            attempts = 2 if (self.transport is None and idx == 0) else 1
+            for att in range(attempts):
+                try:
+                    with httpx.Client(transport=self.transport, timeout=req_timeout) as client:
+                        resp = client.post(
+                            endpoint,
+                            params={"key": self.api_key},
+                            headers={"x-goog-api-key": self.api_key},
+                            json=payload,
+                        )
+                except Exception as exc:
+                    last_err = f"Gemini request error ({model_name}): {exc}"
+                    resp = None
+                    break
 
-        if resp.status_code != 200:
-            raise LLMUnavailable(f"Gemini returned HTTP {resp.status_code}: {resp.text[:200]}")
+                if resp.status_code == 200:
+                    break
+                last_err = f"Gemini ({model_name}) returned HTTP {resp.status_code}: {resp.text[:200]}"
+                if resp.status_code not in (429, 500, 502, 503, 504):
+                    raise LLMUnavailable(last_err)
+                resp = None
+                if att + 1 < attempts:
+                    time.sleep(1.5)
+            if resp is not None:
+                break
+
+        if resp is None:
+            raise LLMUnavailable(last_err or "Gemini request failed.")
 
         data = resp.json()
         text = (

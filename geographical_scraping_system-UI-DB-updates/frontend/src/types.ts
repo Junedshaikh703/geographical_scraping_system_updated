@@ -1,17 +1,6 @@
-export type RunStatus =
-  | "RUNNING"
-  | "AWAITING_BDA"
-  | "APPROVED_BY_BDA"
-  | "REJECTED_BY_BDA"
-  | "NEEDS_HUMAN_REVIEW"
-  | "FAILED";
+export type RunStatus = "RUNNING" | "COMPLETED" | "FAILED";
 
-export type StageStatus =
-  | "PENDING"
-  | "IN_PROGRESS"
-  | "APPROVED"
-  | "FAILED"
-  | "NEEDS_HUMAN_REVIEW";
+export type StageStatus = "PENDING" | "IN_PROGRESS" | "COMPLETED" | "FAILED";
 
 export type ClaimKind = "FACT" | "INFERENCE" | "UNKNOWN";
 
@@ -56,12 +45,11 @@ export interface RunSummary {
   status: RunStatus;
   current_stage: string | null;
   created_at: string;
-  stages_approved: number;
+  stages_completed: number;
   total_stages: number;
   reported_score: number | null;
   reported_tier: string | null;
   open_issues_count: number;
-  bda_cycles: number;
   executed_actions?: ExecutedAction[];
 }
 
@@ -91,6 +79,61 @@ export interface DakiniCompany {
   priority_band?: string;
 }
 
+export interface DiscoveredClient {
+  client_id: string;
+  parent_company_key: string;
+  parent_company_id: string;
+  parent_company_name: string;
+  parent_website: string;
+  parent_cde_run_id: string;
+  client_name: string;
+  normalized_client_name: string;
+  client_website: string;
+  client_industry: string;
+  service_provided: string;
+  relationship_type: "client" | "case_study" | "testimonial" | "partner" | string;
+  evidence_type: "case_study_text" | "testimonial" | "client_logo" | "portfolio_link" | string;
+  evidence_url: string;
+  evidence_snippet: string;
+  confidence: number;
+  extraction_method: string;
+  enrichment_status: "discovered" | "enriched" | "researched" | "failed" | string;
+  client_company_id: string;
+  client_cde_run_id: string;
+  client_phone: string;
+  client_email: string;
+  client_city: string;
+  client_contact_person: string;
+  client_contact_role: string;
+  tenant_id: string;
+  discovered_at: string;
+  updated_at: string;
+}
+
+export interface ClientDiscoverResponse {
+  parent_company: string;
+  parent_website: string;
+  parent_company_id: string;
+  parent_cde_run_id: string;
+  pages_crawled: number;
+  crawled_urls: string[];
+  extraction_method: string;
+  llm_calls: number;
+  llm_input_tokens: number;
+  llm_output_tokens: number;
+  clients_discovered: number;
+  clients: DiscoveredClient[];
+  warnings: string[];
+}
+
+export interface ClientEnrichResponse {
+  success: boolean;
+  error?: string;
+  client: DiscoveredClient | null;
+  company: DakiniCompany | null;
+  cde_run: RunSummary | null;
+}
+
 export interface EvidenceRef {
   source_id: string;
   url: string;
@@ -111,15 +154,6 @@ export interface Issue {
   severity: "critical" | "major" | "minor";
   message: string;
   claim_id?: string | null;
-}
-
-export interface ReviewResult {
-  reviewer: string;
-  stage: string;
-  decision: "APPROVED" | "REJECTED" | "NEEDS_REVISION";
-  issues: Issue[];
-  checks_passed: string[];
-  summary: string;
 }
 
 export interface Opportunity {
@@ -226,7 +260,6 @@ export interface VerificationOutput {
 export interface NextStep {
   id: string;
   action: string;
-  requires_bda_approval: boolean;
 }
 
 export interface ReportOutput {
@@ -239,44 +272,24 @@ export interface ReportOutput {
   reported_tier: string;
 }
 
-export interface FinalReviewOutput {
-  ready_for_bda: boolean;
-  blocking_issues: Issue[];
-  warnings: Issue[];
-  stage_summary: Record<string, string>;
-}
-
 export interface Attempt {
   n: number;
   output: Record<string, unknown> | null;
   error: string | null;
-  review: ReviewResult | null;
-  review_errors: string[];
   started_at: string;
   work_seconds: number;
-  review_seconds: number;
 }
 
 export interface StageState {
   name: string;
   status: StageStatus;
-  phase: "WORK" | "REVIEW" | "DONE";
+  phase: "WORK" | "DONE";
   attempts: Attempt[];
   max_retries: number;
   failure_reason: string | null;
   approved_output: Record<string, unknown> | null;
   pending_feedback: Issue[];
-  review_error_count: number;
   cycle_start: number;
-}
-
-export interface BDADecisionRecord {
-  decision: "APPROVE" | "REJECT" | "REQUEST_MODIFICATIONS";
-  actor: string;
-  comments: string;
-  rework_stage: string | null;
-  next_step_decisions: Record<string, boolean>;
-  at: string;
 }
 
 export interface WorkflowDetail {
@@ -295,11 +308,6 @@ export interface WorkflowDetail {
   status: RunStatus;
   current_stage: string | null;
   stages: Record<string, StageState>;
-  final_review: FinalReviewOutput | null;
-  final_review_attempts: FinalReviewOutput[];
-  final_review_rework_used: number;
-  bda_decisions: BDADecisionRecord[];
-  bda_cycles: number;
   open_issues: Issue[];
   executed_actions?: ExecutedAction[];
   created_at: string;
@@ -341,13 +349,9 @@ export interface ReportResponse {
 
 export interface RunMetrics {
   agent_task_success_rate: number | null;
-  review_approval_rate: number | null;
-  first_pass_approval_rate: number | null;
-  rework_rate: number | null;
   total_retries: number;
   attempts_per_stage: Record<string, number>;
   unsupported_claim_rate: number | null;
-  unsupported_claim_issues_at_first_review: number;
   fact_claims_reverified: number;
   source_coverage: {
     fact_claims_with_verified_quote: string;
@@ -361,10 +365,9 @@ export interface RunMetrics {
     missing: string[];
   };
   workflow_completed: boolean;
-  stages_approved: string;
+  stages_completed: string;
   latency_seconds: {
     per_stage_work: Record<string, number>;
-    per_stage_review: Record<string, number>;
     total_agent_seconds: number;
     wall_clock_seconds: number | null;
   };

@@ -316,6 +316,45 @@ def init_db(db_path: str = DATABASE_PATH) -> None:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_campaign ON campaign_companies(campaign_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_company ON campaign_companies(company_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_camp_comp_tenant ON campaign_companies(tenant_id);")
+
+                # 14. company_clients (Clients/customers discovered for a target company)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS company_clients (
+                        client_id TEXT PRIMARY KEY,
+                        parent_company_key TEXT NOT NULL,
+                        parent_company_id TEXT DEFAULT '',
+                        parent_company_name TEXT NOT NULL,
+                        parent_website TEXT DEFAULT '',
+                        parent_cde_run_id TEXT DEFAULT '',
+                        client_name TEXT NOT NULL,
+                        normalized_client_name TEXT NOT NULL,
+                        client_website TEXT DEFAULT '',
+                        client_industry TEXT DEFAULT '',
+                        service_provided TEXT DEFAULT '',
+                        relationship_type TEXT DEFAULT 'client',
+                        evidence_type TEXT DEFAULT 'case_study_text',
+                        evidence_url TEXT DEFAULT '',
+                        evidence_snippet TEXT DEFAULT '',
+                        confidence REAL DEFAULT 0.7,
+                        extraction_method TEXT DEFAULT 'deterministic',
+                        enrichment_status TEXT DEFAULT 'discovered',
+                        client_company_id TEXT DEFAULT '',
+                        client_cde_run_id TEXT DEFAULT '',
+                        client_phone TEXT DEFAULT '',
+                        client_email TEXT DEFAULT '',
+                        client_city TEXT DEFAULT '',
+                        client_contact_person TEXT DEFAULT '',
+                        client_contact_role TEXT DEFAULT '',
+                        tenant_id TEXT DEFAULT 'default',
+                        discovered_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(parent_company_key, normalized_client_name)
+                    );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_comp_clients_parent_id ON company_clients(parent_company_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_comp_clients_parent_run ON company_clients(parent_cde_run_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_comp_clients_parent_key ON company_clients(parent_company_key);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_comp_clients_tenant ON company_clients(tenant_id);")
         finally:
             conn.close()
 
@@ -1503,11 +1542,11 @@ def update_company_cde_status(
                 return False
 
             prev_status = (existing["bda_status"] or "").upper()
-            # Never overwrite an already-qualified/approved CDE profile with a failed retry attempt
+            # Never overwrite an already-completed CDE profile with a failed retry attempt
             if (bda_status or "").upper() == "FAILED" and prev_status in (
+                "COMPLETED",
                 "AWAITING_BDA",
                 "APPROVED_BY_BDA",
-                "NEEDS_HUMAN_REVIEW",
             ):
                 return True
 
@@ -1831,5 +1870,267 @@ def find_recent_cde_run(
             return row["run_id"] if row else None
         finally:
             conn.close()
+
+
+# =========================================================================
+# Discovered Company Clients (Client Discovery Flow)
+# =========================================================================
+def _normalize_client_key(text: str) -> str:
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in (text or "").lower()).split())
+
+
+def _normalize_parent_key(website: str, company_name: str) -> str:
+    dom = (website or "").strip().lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
+    if dom:
+        return dom
+    return _normalize_client_key(company_name) or "unknown"
+
+
+def save_discovered_clients(
+    parent_company_name: str,
+    parent_website: str,
+    clients: list[dict[str, Any]],
+    parent_company_id: str = "",
+    parent_cde_run_id: str = "",
+    tenant_id: str = "default",
+    db_path: str = DATABASE_PATH,
+) -> list[dict[str, Any]]:
+    """Non-destructively upsert discovered clients for a parent company, preserving prior enrichment."""
+    init_db(db_path)
+    parent_key = _normalize_parent_key(parent_website, parent_company_name)
+    now = datetime.now(timezone.utc).isoformat()
+    clean_tenant = (tenant_id or "default").strip() or "default"
+
+    if clients:
+        with _DB_LOCK:
+            conn = _get_connection(db_path)
+            try:
+                with conn:
+                    for item in clients:
+                        cname = (item.get("client_name") or "").strip()
+                        norm_name = _normalize_client_key(cname)
+                        if not cname or not norm_name:
+                            continue
+                        existing = conn.execute(
+                            "SELECT client_id FROM company_clients WHERE parent_company_key = ? AND normalized_client_name = ?",
+                            (parent_key, norm_name),
+                        ).fetchone()
+                        cid = existing["client_id"] if existing else f"cli_{uuid.uuid4().hex[:12]}"
+                        conn.execute(
+                            """
+                            INSERT INTO company_clients (
+                                client_id, parent_company_key, parent_company_id, parent_company_name,
+                                parent_website, parent_cde_run_id, client_name, normalized_client_name,
+                                client_website, client_industry, service_provided, relationship_type,
+                                evidence_type, evidence_url, evidence_snippet, confidence,
+                                extraction_method, enrichment_status, tenant_id, discovered_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?, ?)
+                            ON CONFLICT(parent_company_key, normalized_client_name) DO UPDATE SET
+                                parent_company_id = COALESCE(NULLIF(excluded.parent_company_id, ''), company_clients.parent_company_id),
+                                parent_company_name = COALESCE(NULLIF(excluded.parent_company_name, ''), company_clients.parent_company_name),
+                                parent_website = COALESCE(NULLIF(excluded.parent_website, ''), company_clients.parent_website),
+                                parent_cde_run_id = COALESCE(NULLIF(excluded.parent_cde_run_id, ''), company_clients.parent_cde_run_id),
+                                client_website = COALESCE(NULLIF(company_clients.client_website, ''), excluded.client_website),
+                                client_industry = COALESCE(NULLIF(excluded.client_industry, ''), company_clients.client_industry),
+                                service_provided = COALESCE(NULLIF(excluded.service_provided, ''), company_clients.service_provided),
+                                relationship_type = COALESCE(NULLIF(excluded.relationship_type, ''), company_clients.relationship_type),
+                                evidence_type = COALESCE(NULLIF(excluded.evidence_type, ''), company_clients.evidence_type),
+                                evidence_url = COALESCE(NULLIF(excluded.evidence_url, ''), company_clients.evidence_url),
+                                evidence_snippet = COALESCE(NULLIF(excluded.evidence_snippet, ''), company_clients.evidence_snippet),
+                                confidence = MAX(company_clients.confidence, excluded.confidence),
+                                extraction_method = excluded.extraction_method,
+                                updated_at = excluded.updated_at
+                            """,
+                            (
+                                cid,
+                                parent_key,
+                                parent_company_id or "",
+                                parent_company_name,
+                                parent_website or "",
+                                parent_cde_run_id or "",
+                                cname,
+                                norm_name,
+                                (item.get("client_website") or "").strip(),
+                                (item.get("client_industry") or "").strip(),
+                                (item.get("service_provided") or "").strip(),
+                                (item.get("relationship_type") or "client").strip(),
+                                (item.get("evidence_type") or "case_study_text").strip(),
+                                (item.get("evidence_url") or "").strip(),
+                                (item.get("evidence_snippet") or "").strip(),
+                                float(item.get("confidence") or 0.7),
+                                (item.get("extraction_method") or "deterministic").strip(),
+                                clean_tenant,
+                                now,
+                                now,
+                            ),
+                        )
+            finally:
+                conn.close()
+
+    return list_discovered_clients(
+        parent_website=parent_website,
+        parent_company_name=parent_company_name if not parent_website else "",
+        tenant_id=clean_tenant,
+        limit=200,
+        db_path=db_path,
+    )
+
+
+def list_discovered_clients(
+    parent_company_id: str = "",
+    parent_cde_run_id: str = "",
+    parent_website: str = "",
+    parent_company_name: str = "",
+    search: str = "",
+    tenant_id: str = "",
+    limit: int = 200,
+    db_path: str = DATABASE_PATH,
+) -> list[dict[str, Any]]:
+    """List persisted discovered clients with optional parent, search, and tenant filters."""
+    init_db(db_path)
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conds: list[str] = []
+            params: list[Any] = []
+            if parent_company_id.strip():
+                conds.append("parent_company_id = ?")
+                params.append(parent_company_id.strip())
+            if parent_cde_run_id.strip():
+                conds.append("parent_cde_run_id = ?")
+                params.append(parent_cde_run_id.strip())
+            if parent_website.strip():
+                conds.append("parent_company_key = ?")
+                params.append(_normalize_parent_key(parent_website, parent_company_name))
+            elif parent_company_name.strip():
+                conds.append("LOWER(parent_company_name) = ?")
+                params.append(parent_company_name.strip().lower())
+            if search.strip():
+                q = f"%{search.strip().lower()}%"
+                conds.append(
+                    "(LOWER(client_name) LIKE ? OR LOWER(parent_company_name) LIKE ? OR "
+                    "LOWER(client_industry) LIKE ? OR LOWER(service_provided) LIKE ?)"
+                )
+                params.extend([q, q, q, q])
+            if tenant_id.strip():
+                conds.append("COALESCE(tenant_id, 'default') = ?")
+                params.append(tenant_id.strip())
+
+            where = f"WHERE {' AND '.join(conds)}" if conds else ""
+            params.append(max(1, min(1000, int(limit))))
+            rows = conn.execute(
+                f"SELECT * FROM company_clients {where} ORDER BY confidence DESC, updated_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def get_discovered_client(client_id: str, db_path: str = DATABASE_PATH) -> Optional[dict[str, Any]]:
+    """Fetch a single discovered client record by client_id."""
+    init_db(db_path)
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            row = conn.execute("SELECT * FROM company_clients WHERE client_id = ?", (client_id,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+
+def update_discovered_client_enrichment(
+    client_id: str,
+    *,
+    client_website: str = "",
+    client_company_id: str = "",
+    client_cde_run_id: str = "",
+    client_phone: str = "",
+    client_email: str = "",
+    client_city: str = "",
+    client_contact_person: str = "",
+    client_contact_role: str = "",
+    enrichment_status: str = "enriched",
+    db_path: str = DATABASE_PATH,
+) -> Optional[dict[str, Any]]:
+    """Update enrichment & CDE linkage fields for a discovered client."""
+    init_db(db_path)
+    now = datetime.now(timezone.utc).isoformat()
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE company_clients SET
+                        client_website = COALESCE(NULLIF(?, ''), client_website),
+                        client_company_id = COALESCE(NULLIF(?, ''), client_company_id),
+                        client_cde_run_id = COALESCE(NULLIF(?, ''), client_cde_run_id),
+                        client_phone = COALESCE(NULLIF(?, ''), client_phone),
+                        client_email = COALESCE(NULLIF(?, ''), client_email),
+                        client_city = COALESCE(NULLIF(?, ''), client_city),
+                        client_contact_person = COALESCE(NULLIF(?, ''), client_contact_person),
+                        client_contact_role = COALESCE(NULLIF(?, ''), client_contact_role),
+                        enrichment_status = ?,
+                        updated_at = ?
+                    WHERE client_id = ?
+                    """,
+                    (
+                        client_website,
+                        client_company_id,
+                        client_cde_run_id,
+                        client_phone,
+                        client_email,
+                        client_city,
+                        client_contact_person,
+                        client_contact_role,
+                        enrichment_status,
+                        now,
+                        client_id,
+                    ),
+                )
+        finally:
+            conn.close()
+    return get_discovered_client(client_id, db_path=db_path)
+
+
+def delete_discovered_client(client_id: str, db_path: str = DATABASE_PATH) -> bool:
+    """Delete a single discovered client record by client_id."""
+    init_db(db_path)
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            with conn:
+                cur = conn.execute("DELETE FROM company_clients WHERE client_id = ?", (client_id,))
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def clear_discovered_clients(
+    parent_website: str = "",
+    tenant_id: str = "",
+    db_path: str = DATABASE_PATH,
+) -> int:
+    """Clear discovered client records (optionally scoped to a parent website or tenant)."""
+    init_db(db_path)
+    with _DB_LOCK:
+        conn = _get_connection(db_path)
+        try:
+            conds: list[str] = []
+            params: list[Any] = []
+            if parent_website.strip():
+                conds.append("parent_company_key = ?")
+                params.append(_normalize_parent_key(parent_website, ""))
+            if tenant_id.strip():
+                conds.append("COALESCE(tenant_id, 'default') = ?")
+                params.append(tenant_id.strip())
+            where = f"WHERE {' AND '.join(conds)}" if conds else ""
+            with conn:
+                cur = conn.execute(f"DELETE FROM company_clients {where}", params)
+                return cur.rowcount
+        finally:
+            conn.close()
+
 
 

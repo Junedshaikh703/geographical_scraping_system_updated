@@ -3,34 +3,26 @@ import type { ClaimKind, RunStatus, StageStatus, VerificationStatus } from "../t
 export function RunStatusBadge({ status }: { status: RunStatus }) {
   const styles: Record<RunStatus, string> = {
     RUNNING: "bg-sky-50 text-sky-700 border-sky-200",
-    AWAITING_BDA: "bg-amber-50 text-amber-800 border-amber-200",
-    APPROVED_BY_BDA: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    REJECTED_BY_BDA: "bg-rose-50 text-rose-700 border-rose-200",
-    NEEDS_HUMAN_REVIEW: "bg-orange-50 text-orange-800 border-orange-200",
+    COMPLETED: "bg-emerald-50 text-emerald-700 border-emerald-200",
     FAILED: "bg-red-50 text-red-700 border-red-200",
   };
   const labels: Record<RunStatus, string> = {
     RUNNING: "Running",
-    AWAITING_BDA: "Awaiting BDA",
-    APPROVED_BY_BDA: "Approved by BDA",
-    REJECTED_BY_BDA: "Rejected by BDA",
-    NEEDS_HUMAN_REVIEW: "Needs Human Review",
+    COMPLETED: "Completed",
     FAILED: "Failed",
   };
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles[status]}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles[status] ?? styles.COMPLETED}`}>
       <span
         className={`h-1.5 w-1.5 rounded-full ${
-          status === "APPROVED_BY_BDA"
+          status === "COMPLETED"
             ? "bg-emerald-500"
-            : status === "AWAITING_BDA"
-              ? "bg-amber-500"
-              : status === "RUNNING"
-                ? "bg-sky-500 animate-pulse"
-                : "bg-rose-500"
+            : status === "RUNNING"
+              ? "bg-sky-500 animate-pulse"
+              : "bg-rose-500"
         }`}
       />
-      {labels[status]}
+      {labels[status] ?? status}
     </span>
   );
 }
@@ -39,12 +31,11 @@ export function StageStatusBadge({ status }: { status: StageStatus }) {
   const styles: Record<StageStatus, string> = {
     PENDING: "bg-slate-100 text-slate-600 border-slate-200",
     IN_PROGRESS: "bg-sky-50 text-sky-700 border-sky-200",
-    APPROVED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    COMPLETED: "bg-emerald-50 text-emerald-700 border-emerald-200",
     FAILED: "bg-red-50 text-red-700 border-red-200",
-    NEEDS_HUMAN_REVIEW: "bg-orange-50 text-orange-800 border-orange-200",
   };
   return (
-    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${styles[status]}`}>
+    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${styles[status] ?? styles.PENDING}`}>
       {status}
     </span>
   );

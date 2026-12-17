@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from app.cde.config import Settings
 from app.cde.llm import GeminiProvider, LLMUnavailable, get_llm
 from app.cde.research_providers import DakiniCrawlerProvider
-from app.cde.schemas import BDADecision, STAGES
+from app.cde.schemas import STAGES
 from app.cde.store import Store
 from app.cde.supervisor import Engine
 from app.services.persistence import (
@@ -153,10 +153,9 @@ class TestCDEIntegration(unittest.TestCase):
             city="Mumbai",
             industry="Digital Marketing",
         )
-        self.assertEqual(wf.status, "AWAITING_BDA", f"Open issues: {wf.open_issues}")
+        self.assertEqual(wf.status, "COMPLETED", f"Open issues: {wf.open_issues}")
         for stage in STAGES:
-            self.assertEqual(wf.stages[stage].status, "APPROVED")
-        self.assertTrue(wf.final_review["ready_for_bda"])
+            self.assertEqual(wf.stages[stage].status, "COMPLETED")
 
         dm_people = wf.stages["decision_makers"].approved_output["people"]
         names = {p["name"] for p in dm_people}
@@ -171,7 +170,7 @@ class TestCDEIntegration(unittest.TestCase):
         # Verify company row in Dakini SQLite was synced with CDE run status & score
         comp = get_company_by_id(cid, db_path=self.db_path)
         self.assertEqual(comp["cde_run_id"], wf.run_id)
-        self.assertEqual(comp["bda_status"], "AWAITING_BDA")
+        self.assertEqual(comp["bda_status"], "COMPLETED")
         self.assertGreater(comp["cde_score"], 0)
 
     def test_03_offline_cached_db_evidence_fallback(self):
@@ -217,7 +216,7 @@ class TestCDEIntegration(unittest.TestCase):
         self._stores.append(store)
         eng = Engine(settings, store, evidence=ev_store)
         wf = eng.start("Kalinga Media", "https://www.kalingamedia.in", company_id=cid, city="Bhubaneswar", industry="Digital Marketing")
-        self.assertEqual(wf.status, "AWAITING_BDA", f"Open issues: {wf.open_issues}")
+        self.assertEqual(wf.status, "COMPLETED", f"Open issues: {wf.open_issues}")
 
     def test_04_unified_fastapi_endpoints_action_gate_and_ui_serving(self):
         cid = save_company(
@@ -292,30 +291,13 @@ class TestCDEIntegration(unittest.TestCase):
                 )
                 self.assertEqual(run_res.status_code, 200)
                 run_id = run_res.json()["run_id"]
-                self.assertEqual(run_res.json()["status"], "AWAITING_BDA")
+                self.assertEqual(run_res.json()["status"], "COMPLETED")
 
-                # ActionGate must block before BDA approval
-                blocked = sub_client.post(f"/api/cde/runs/{run_id}/actions/NS-CRM?actor=Swastik")
-                self.assertEqual(blocked.status_code, 409)
-
-                # BDA approves report + NS-CRM step
-                dec = sub_client.post(
-                    f"/api/cde/runs/{run_id}/bda-decision",
-                    json={
-                        "decision": "APPROVE",
-                        "actor": "Swastik",
-                        "comments": "Verified Mumbai agency; sync to CRM.",
-                        "next_step_decisions": {"NS-CRM": True},
-                    },
-                )
-                self.assertEqual(dec.status_code, 200)
-                self.assertEqual(dec.json()["status"], "APPROVED_BY_BDA")
-
-                # ActionGate executes NS-CRM after approval -> dispatches to CRM mock
+                # Direct CRM sync works immediately after run completes (no BDA approval required)
                 with patch("app.services.crm_service.requests.post") as mock_post:
                     mock_post.return_value.status_code = 200
                     mock_post.return_value.text = '{"ok": true}'
-                    act = sub_client.post(f"/api/cde/runs/{run_id}/actions/NS-CRM?actor=Swastik")
+                    act = sub_client.post(f"/api/cde/runs/{run_id}/sync-crm")
                     self.assertEqual(act.status_code, 200)
                     self.assertTrue(act.json()["success"])
                     self.assertIn("1/1 CRM destination", act.json()["message"])
@@ -323,7 +305,7 @@ class TestCDEIntegration(unittest.TestCase):
 
                 logs = list_crm_export_logs(destination_id=dest["destination_id"], db_path=self.db_path)
                 self.assertEqual(len(logs), 1)
-                self.assertEqual(logs[0]["trigger_type"], "bda_approved_cde")
+                self.assertEqual(logs[0]["trigger_type"], "cde_crm_sync")
                 self.assertEqual(logs[0]["status"], "success")
         finally:
             app.state.cde_engine = orig_engine
@@ -370,7 +352,7 @@ class TestCDEIntegration(unittest.TestCase):
                 res = scrape(ScrapeRequest(city="Mumbai", category="Digital Marketing", limit=5, run_cde_top_n=1))
             self.assertEqual(len(res["cde_runs_triggered"]), 1)
             self.assertEqual(res["cde_runs_triggered"][0]["company"], "Acme Digital")
-            self.assertEqual(res["cde_runs_triggered"][0]["status"], "AWAITING_BDA")
+            self.assertEqual(res["cde_runs_triggered"][0]["status"], "COMPLETED")
         finally:
             app.state.cde_engine = orig_engine
 
@@ -397,8 +379,8 @@ class TestCDEIntegration(unittest.TestCase):
         )
         update_company_cde_status(
             company_id=cid,
-            run_id="approved_run_1",
-            bda_status="APPROVED_BY_BDA",
+            run_id="completed_run_1",
+            bda_status="COMPLETED",
             score=78.5,
             tier="HIGH_PRIORITY",
             contact_person="Aarav Mehta",
@@ -410,11 +392,11 @@ class TestCDEIntegration(unittest.TestCase):
         reset_city_scrape_state("Mumbai", db_path=self.db_path)
         before_comp = get_company_by_id(cid, db_path=self.db_path)
         self.assertIsNotNone(before_comp)
-        self.assertEqual(before_comp["cde_run_id"], "approved_run_1")
-        self.assertEqual(before_comp["bda_status"], "APPROVED_BY_BDA")
+        self.assertEqual(before_comp["cde_run_id"], "completed_run_1")
+        self.assertEqual(before_comp["bda_status"], "COMPLETED")
         self.assertEqual(before_comp["priority_band"], "P1_IMMEDIATE")
 
-        # Re-scrape upsert preserves approved CDE state and avoids duplicating evidence
+        # Re-scrape upsert preserves completed CDE state and avoids duplicating evidence
         save_companies_batch(
             [
                 {
@@ -438,11 +420,11 @@ class TestCDEIntegration(unittest.TestCase):
         )
         after_comp = get_company_by_id(cid, db_path=self.db_path)
         self.assertEqual(after_comp["company_id"], cid)
-        self.assertEqual(after_comp["cde_run_id"], "approved_run_1")
-        self.assertEqual(after_comp["bda_status"], "APPROVED_BY_BDA")
+        self.assertEqual(after_comp["cde_run_id"], "completed_run_1")
+        self.assertEqual(after_comp["bda_status"], "COMPLETED")
         self.assertEqual(len(get_company_evidence(cid, db_path=self.db_path)), 1)
 
-        # Failed retry never overwrites existing approved CDE status
+        # Failed retry never overwrites existing completed CDE status
         update_company_cde_status(
             company_id=cid,
             run_id="failed_retry_99",
@@ -451,8 +433,8 @@ class TestCDEIntegration(unittest.TestCase):
             db_path=self.db_path,
         )
         still_ok = get_company_by_id(cid, db_path=self.db_path)
-        self.assertEqual(still_ok["cde_run_id"], "approved_run_1")
-        self.assertEqual(still_ok["bda_status"], "APPROVED_BY_BDA")
+        self.assertEqual(still_ok["cde_run_id"], "completed_run_1")
+        self.assertEqual(still_ok["bda_status"], "COMPLETED")
 
         # Two distinct campaigns can reference the same canonical company
         link_campaign_companies("camp_alpha", [after_comp], db_path=self.db_path)
@@ -464,15 +446,14 @@ class TestCDEIntegration(unittest.TestCase):
         from app.cde.api import create_app
         from app.cde.prioritization import compute_unified_priority
 
-        # Check conflict & review governance caps
+        # Check conflict cap and failed status handling
         unres = compute_unified_priority(80, None, "", "")
         self.assertEqual(unres["priority_band"], "UNRESEARCHED")
-        rev = compute_unified_priority(90, 88, "HIGH_PRIORITY", "AWAITING_BDA", open_conflicts_count=1)
-        self.assertEqual(rev["priority_band"], "REVIEW_REQUIRED")
+        rev = compute_unified_priority(90, 88, "HIGH_PRIORITY", "COMPLETED", open_conflicts_count=1)
+        self.assertEqual(rev["priority_band"], "CONFLICT_CHECK")
         self.assertLessEqual(rev["unified_priority_score"], 69.9)
-        rej = compute_unified_priority(95, 90, "HIGH_PRIORITY", "REJECTED_BY_BDA")
-        self.assertEqual(rej["priority_band"], "REJECTED")
-        self.assertEqual(rej["unified_priority_score"], 0.0)
+        failed = compute_unified_priority(95, 90, "HIGH_PRIORITY", "FAILED")
+        self.assertEqual(failed["priority_band"], "RESEARCH_FAILED")
 
         cid = save_company(
             {
@@ -526,7 +507,7 @@ class TestCDEIntegration(unittest.TestCase):
             )
         self.assertEqual(run_res.status_code, 200)
         body = run_res.json()
-        self.assertEqual(body["status"], "AWAITING_BDA")
+        self.assertEqual(body["status"], "COMPLETED")
         self.assertEqual(body["icp_id"], icp_id)
         self.assertIn(body["priority_band"], ("P1_IMMEDIATE", "P2_PROMISING"))
 
@@ -579,7 +560,7 @@ class TestCDEIntegration(unittest.TestCase):
             run_id1 = r1.json()["run_id"]
             self.assertFalse(r1.json()["deduplicated"])
             done_wf = engine.wait_for_run(run_id1, timeout=15.0)
-            self.assertEqual(done_wf.status, "AWAITING_BDA")
+            self.assertEqual(done_wf.status, "COMPLETED")
 
             trace_types = {e["type"] for e in client.get(f"/runs/{run_id1}/trace").json()}
             self.assertIn("RUN_QUEUED", trace_types)
@@ -675,7 +656,7 @@ class TestCDEIntegration(unittest.TestCase):
                 industry="Digital Marketing",
                 research_provider="dakini_crawler",
             )
-        self.assertEqual(wf.status, "AWAITING_BDA")
+        self.assertEqual(wf.status, "COMPLETED")
         self.assertGreater(wf.llm_calls, 0)
         self.assertGreater(wf.llm_input_tokens, 0)
         opps = wf.stages["research"].approved_output["opportunities"]
@@ -735,7 +716,7 @@ class TestCDEIntegration(unittest.TestCase):
                     "lead_quality_score": 76,
                     "cde_score": 72.5,
                     "cde_tier": "MEDIUM_QUALIFIED_WITH_CAVEATS",
-                    "bda_status": "AWAITING_BDA",
+                    "bda_status": "COMPLETED",
                     "unified_priority_score": 73.73,
                     "priority_band": "P1_IMMEDIATE",
                     "priority_reason": "P1 test",

@@ -1,16 +1,16 @@
-"""Base classes. Working agents PRODUCE; review agents JUDGE. They never share an instance or a responsibility."""
+"""Base classes and shared evidence-verification helpers for working agents."""
 from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from ..config import Settings
 from ..evidence import EvidenceStore
-from ..llm import LLMProvider, LLMUnavailable, NullProvider
-from ..schemas import STAGE_SCHEMAS, Claim, ClaimKind, Decision, Issue, ReviewResult
+from ..llm import LLMProvider, NullProvider
+from ..schemas import Claim, ClaimKind, Issue
 
 
 @dataclass
@@ -20,8 +20,7 @@ class AgentContext:
     store: EvidenceStore
     settings: Settings
     llm: LLMProvider = field(default_factory=NullProvider)
-    prior: dict[str, dict] = field(default_factory=dict)   # approved outputs of earlier stages
-    bda_feedback: str = ""
+    prior: dict[str, dict] = field(default_factory=dict)   # outputs of earlier stages
     city: str = ""
     industry: str = ""
     company_id: str = ""
@@ -37,51 +36,7 @@ class WorkingAgent(ABC):
 
     @abstractmethod
     def run(self, ctx: AgentContext, feedback: list[Issue]) -> BaseModel | dict:
-        """Produce stage output. `feedback` holds the issues from the previous review (empty on first attempt)."""
-
-
-class ReviewAgent(ABC):
-    name: str
-    stage: str
-
-    def review(self, ctx: AgentContext, raw: dict) -> ReviewResult:
-        schema = STAGE_SCHEMAS[self.stage]
-        try:
-            out = schema.model_validate(raw)
-        except ValidationError as e:
-            issues = [Issue(code="SCHEMA_INVALID", severity="critical", message=f"{'.'.join(map(str, err['loc']))}: {err['msg']}") for err in e.errors()[:8]]
-            return ReviewResult(reviewer=self.name, stage=self.stage, decision=Decision.REJECTED, issues=issues, summary="Malformed structured output.")
-        issues, passed = self.check(ctx, out)
-        issues += self.semantic_issues(ctx, out)
-        return self.decide(issues, passed)
-
-    @abstractmethod
-    def check(self, ctx: AgentContext, out: BaseModel) -> tuple[list[Issue], list[str]]:
-        """Return (issues, names of checks that passed). Must verify against ctx.store, not against the agent's own claims."""
-
-    def decide(self, issues: list[Issue], passed: list[str]) -> ReviewResult:
-        crit = [i for i in issues if i.severity == "critical"]
-        major = [i for i in issues if i.severity == "major"]
-        if crit:
-            dec = Decision.REJECTED
-        elif major:
-            dec = Decision.NEEDS_REVISION
-        else:
-            dec = Decision.APPROVED
-        return ReviewResult(reviewer=self.name, stage=self.stage, decision=dec, issues=issues, checks_passed=passed,
-                            summary=f"{len(crit)} critical, {len(major)} major, {len(issues) - len(crit) - len(major)} minor issue(s).")
-
-    def semantic_issues(self, ctx: AgentContext, out: BaseModel) -> list[Issue]:
-        """Optional LLM second pass (only when a provider is configured). Failure to reach the LLM never silently approves or rejects."""
-        if isinstance(ctx.llm, NullProvider):
-            return []
-        try:
-            class Findings(BaseModel):
-                unsupported: list[str] = []
-            f = ctx.llm.structured(Findings, "You are a strict reviewer. List claims in the output that are not supported by the quoted evidence.", out.model_dump_json()[:12000])
-            return [Issue(code="LLM_SEMANTIC_UNSUPPORTED", severity="major", message=m) for m in f.unsupported]
-        except LLMUnavailable as e:
-            return [Issue(code="LLM_REVIEW_UNAVAILABLE", severity="minor", message=str(e))]
+        """Produce stage output."""
 
 
 # ---- shared claim verification used by every reviewer (checks quotes against the evidence store) ----

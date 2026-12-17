@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 
 def _utcnow() -> datetime:
@@ -16,12 +16,6 @@ class ClaimKind(str, Enum):
     FACT = "FACT"            # directly supported by a quote from a retrieved source
     INFERENCE = "INFERENCE"  # business reasoning; must cite basis claims, never presented as fact
     UNKNOWN = "UNKNOWN"      # information that could not be found/verified
-
-
-class Decision(str, Enum):
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
-    NEEDS_REVISION = "NEEDS_REVISION"
 
 
 class Evidence(BaseModel):
@@ -40,19 +34,10 @@ class Claim(BaseModel):
 
 
 class Issue(BaseModel):
-    code: str                       # e.g. UNSUPPORTED_QUOTE, MISSING_TOPIC:funding
+    code: str                       # e.g. AGENT_ERROR, SOURCE_UNAVAILABLE
     severity: Literal["critical", "major", "minor"]
     message: str
     claim_id: str | None = None
-
-
-class ReviewResult(BaseModel):
-    reviewer: str
-    stage: str
-    decision: Decision
-    issues: list[Issue] = Field(default_factory=list)
-    checks_passed: list[str] = Field(default_factory=list)
-    summary: str = ""
 
 
 # ---------- stage outputs ----------
@@ -179,7 +164,6 @@ class Conclusion(BaseModel):
 class NextStep(BaseModel):
     id: str
     action: str
-    requires_bda_approval: bool = True
 
 
 class ReportOutput(BaseModel):
@@ -190,13 +174,6 @@ class ReportOutput(BaseModel):
     cited_claim_ids: list[str]
     reported_score: float
     reported_tier: str
-
-
-class FinalReviewOutput(BaseModel):
-    ready_for_bda: bool
-    blocking_issues: list[Issue]
-    warnings: list[Issue]
-    stage_summary: dict[str, str]
 
 
 STAGES = ["discovery", "research", "decision_makers", "qualification", "verification", "reporting"]
@@ -215,33 +192,38 @@ class Attempt(BaseModel):
     n: int
     output: dict | None = None
     error: str | None = None            # execution / schema failure of the working agent
-    review: ReviewResult | None = None
-    review_errors: list[str] = Field(default_factory=list)
     started_at: datetime
     work_seconds: float = 0.0
-    review_seconds: float = 0.0
 
 
 class StageState(BaseModel):
     name: str
-    status: Literal["PENDING", "IN_PROGRESS", "APPROVED", "FAILED", "NEEDS_HUMAN_REVIEW"] = "PENDING"
-    phase: Literal["WORK", "REVIEW", "DONE"] = "WORK"
-    attempts: list[Attempt] = Field(default_factory=list)  # previous versions are preserved here
+    status: Literal["PENDING", "IN_PROGRESS", "COMPLETED", "FAILED"] = "PENDING"
+    phase: Literal["WORK", "DONE"] = "WORK"
+    attempts: list[Attempt] = Field(default_factory=list)
     max_retries: int = 2
     failure_reason: str | None = None
     approved_output: dict | None = None
     pending_feedback: list[Issue] = Field(default_factory=list)
-    review_error_count: int = 0
-    cycle_start: int = 0               # index into attempts where the current rework cycle began
+    cycle_start: int = 0
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def _normalize_legacy_stage_status(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            u = v.upper()
+            if u == "APPROVED":
+                return "COMPLETED"
+            if u == "NEEDS_HUMAN_REVIEW":
+                return "FAILED"
+        return v
 
-class BDADecision(BaseModel):
-    decision: Literal["APPROVE", "REJECT", "REQUEST_MODIFICATIONS"]
-    actor: str                      # a real BDA identifier, or "SIMULATED_BDA(test)" in tests
-    comments: str = ""
-    rework_stage: str | None = None   # for REQUEST_MODIFICATIONS: stage to redo (default: reporting)
-    next_step_decisions: dict[str, bool] = Field(default_factory=dict)
-    at: datetime = Field(default_factory=_utcnow)
+    @field_validator("phase", mode="before")
+    @classmethod
+    def _normalize_legacy_phase(cls, v: Any) -> Any:
+        if isinstance(v, str) and v.upper() == "REVIEW":
+            return "DONE"
+        return v
 
 
 class WorkflowState(BaseModel):
@@ -258,16 +240,9 @@ class WorkflowState(BaseModel):
     icp_hash: str = ""
     icp_profile: dict[str, Any] = Field(default_factory=dict)
     tenant_id: str = "default"
-    status: Literal[
-        "RUNNING", "AWAITING_BDA", "APPROVED_BY_BDA", "REJECTED_BY_BDA", "NEEDS_HUMAN_REVIEW", "FAILED"
-    ] = "RUNNING"
+    status: Literal["RUNNING", "COMPLETED", "FAILED"] = "RUNNING"
     current_stage: str | None = None
     stages: dict[str, StageState] = Field(default_factory=dict)
-    final_review: dict | None = None
-    final_review_attempts: list[dict] = Field(default_factory=list)
-    final_review_rework_used: int = 0
-    bda_decisions: list[BDADecision] = Field(default_factory=list)
-    bda_cycles: int = 0
     open_issues: list[Issue] = Field(default_factory=list)
     executed_actions: list[dict[str, Any]] = Field(default_factory=list)
     llm_calls: int = 0
@@ -279,3 +254,14 @@ class WorkflowState(BaseModel):
     created_at: datetime = Field(default_factory=_utcnow)
     route: str = "start"
     _deduplicated: bool = PrivateAttr(default=False)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _normalize_legacy_run_status(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            u = v.upper()
+            if u in ("AWAITING_BDA", "APPROVED_BY_BDA", "REJECTED_BY_BDA"):
+                return "COMPLETED"
+            if u == "NEEDS_HUMAN_REVIEW":
+                return "FAILED"
+        return v

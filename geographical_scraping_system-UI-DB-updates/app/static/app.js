@@ -501,7 +501,7 @@ function renderQualifiedTable(leads, container) {
             <th>Services & Vertical</th>
             <th>Physical Verification Evidence</th>
             <th>Status</th>
-            <th>Deep Discovery / BDA</th>
+            <th>Deep Discovery</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -870,7 +870,7 @@ setInterval(checkHealth, 15000);
 setInterval(loadCdeRunsSummary, 20000);
 
 // =========================================================================
-// CUSTOMER DISCOVERY ENGINE (CDE) & BDA GATE BRIDGE
+// CUSTOMER DISCOVERY ENGINE (CDE) BRIDGE
 // =========================================================================
 
 function _normDomain(url) {
@@ -889,10 +889,11 @@ function renderLeadCdeCell(lead) {
   if (runId) {
     const statusMap = {
       RUNNING: "🔄 Running...",
-      AWAITING_BDA: "⏳ Awaiting BDA",
-      APPROVED_BY_BDA: "✅ BDA Approved",
-      REJECTED_BY_BDA: "✖ BDA Rejected",
-      NEEDS_HUMAN_REVIEW: "⚠️ Needs Review",
+      COMPLETED: "✅ Completed",
+      AWAITING_BDA: "✅ Completed",
+      APPROVED_BY_BDA: "✅ Completed",
+      REJECTED_BY_BDA: "✅ Completed",
+      NEEDS_HUMAN_REVIEW: "✖ Failed",
       FAILED: "✖ Failed",
     };
     const label = statusMap[bdaStatus] || bdaStatus || "Ready";
@@ -913,9 +914,12 @@ function renderLeadCdeCell(lead) {
           ${scorePill}
           ${prioPill}
         </div>
-        <a href="/cde?run_id=${encodeURIComponent(runId)}" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px; text-decoration: none;">
-          Open BDA Workbench ↗
-        </a>
+        <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+          <a href="/cde?run_id=${encodeURIComponent(runId)}" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px; text-decoration: none;">
+            Open Discovery Report ↗
+          </a>
+          ${lead.website ? `<a href="/cde?mode=clients&company=${encodeURIComponent(lead.company_name || '')}&website=${encodeURIComponent(lead.website || '')}&company_id=${encodeURIComponent(cid)}" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px; text-decoration: none;">🔍 Find Clients</a>` : ""}
+        </div>
       </div>
     `;
   }
@@ -931,10 +935,16 @@ function renderLeadCdeCell(lead) {
   const encCat = encodeURIComponent(lead.industry_category || lead.sector || (categoryInput ? categoryInput.value : "Digital Marketing"));
 
   return `
-    <button type="button" class="btn-action-sm btn-violet-solid" style="font-size: 11px; padding: 5px 10px;"
-      onclick="launchCdeForLead(this, '${encCid}', '${encName}', '${encWeb}', '${encCity}', '${encCat}')">
-      🧠 Deep Discovery
-    </button>
+    <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
+      <a href="/cde?mode=clients&company=${encName}&website=${encWeb}&company_id=${encCid}"
+        class="btn-action-sm btn-violet-solid" style="font-size: 11px; padding: 5px 10px; text-decoration: none;">
+        🔍 Find Clients
+      </a>
+      <button type="button" class="btn-action-sm btn-violet-outline" style="font-size: 11px; padding: 4px 8px;"
+        onclick="launchCdeForLead(this, '${encCid}', '${encName}', '${encWeb}', '${encCity}', '${encCat}')">
+        🧠 Deep Discovery
+      </button>
+    </div>
   `;
 }
 
@@ -945,9 +955,9 @@ async function loadCdeRunsSummary() {
     const runs = await resp.json();
     const byCid = {};
     const byDom = {};
-    let awaitingCount = 0;
+    let completedCount = 0;
     for (const r of runs) {
-      if (r.status === "AWAITING_BDA") awaitingCount++;
+      if (r.status === "COMPLETED") completedCount++;
       if (r.company_id && !byCid[r.company_id]) byCid[r.company_id] = r;
       const d = _normDomain(r.website);
       if (d && !byDom[d]) byDom[d] = r;
@@ -955,7 +965,7 @@ async function loadCdeRunsSummary() {
     cdeRunsByCompanyId = byCid;
     cdeRunsByDomain = byDom;
     if (cdePendingBadge) {
-      cdePendingBadge.textContent = String(awaitingCount);
+      cdePendingBadge.textContent = String(completedCount);
     }
     if (currentActiveTab === "phone" || currentActiveTab === "qualified") {
       filterAndRender();
@@ -978,7 +988,7 @@ window.launchCdeForLead = async function (btn, encCid, encName, encWeb, encCity,
   }
   if (statusBox) {
     statusBox.className = "status-banner";
-    statusBox.innerHTML = `🧠 Running 6-stage Customer Discovery Engine & Review Gates for <strong>${escapeHtml(company)}</strong>...`;
+    statusBox.innerHTML = `🧠 Running 6-stage Customer Discovery Engine for <strong>${escapeHtml(company)}</strong>...`;
   }
 
   try {

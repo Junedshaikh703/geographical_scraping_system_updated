@@ -1,26 +1,33 @@
-"""FastAPI surface for the Customer Discovery Engine & BDA Governance Workbench."""
+"""FastAPI surface for the Customer Discovery Engine."""
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.services.persistence import (
+    clear_discovered_clients,
+    delete_discovered_client,
     get_campaign_icp,
     list_campaign_icps,
     list_companies_for_cde,
+    list_discovered_clients,
     save_campaign_icp,
 )
 
+from .client_discovery import discover_company_clients, enrich_discovered_client
+
 from .config import Settings
+from .crm_sync import sync_run_to_crm
 from .evidence import SourceUnavailable
-from .hitl import ApprovalRequired, build_dakini_action_gate
 from .icp import (
     CRITERIA_WEIGHTS,
     GENERAL_ICP_CAPABILITIES,
@@ -33,7 +40,7 @@ from .icp import (
 )
 from .llm import get_llm
 from .metrics import compute_metrics
-from .schemas import BDADecision, WorkflowState
+from .schemas import WorkflowState
 from .store import Store
 from .supervisor import Engine
 
@@ -83,12 +90,21 @@ class CampaignICPCreate(BaseModel):
     tenant_id: str = "default"
 
 
-class DecisionRequest(BaseModel):
-    decision: str
-    actor: str
-    comments: str = ""
-    rework_stage: str | None = None
-    next_step_decisions: dict[str, bool] = {}
+class ClientDiscoverRequest(BaseModel):
+    company: str
+    website: str
+    company_id: str = ""
+    parent_cde_run_id: str = ""
+    max_pages: int = Field(default=8, ge=1, le=15)
+    use_llm: bool = True
+    tenant_id: str = "default"
+
+
+class ClientEnrichRequest(BaseModel):
+    website_override: str = ""
+    city: str = ""
+    industry: str = ""
+    run_cde: bool = False
 
 
 def _run_summary(wf: WorkflowState) -> dict[str, Any]:
@@ -112,7 +128,7 @@ def _run_summary(wf: WorkflowState) -> dict[str, Any]:
         "status": wf.status,
         "current_stage": wf.current_stage,
         "created_at": wf.created_at.isoformat(),
-        "stages_approved": sum(1 for st in wf.stages.values() if st.status == "APPROVED"),
+        "stages_completed": sum(1 for st in wf.stages.values() if st.status == "COMPLETED"),
         "total_stages": len(wf.stages),
         "reported_score": rep_out.get("reported_score") if rep_out else qual_out.get("total_score"),
         "reported_tier": rep_out.get("reported_tier") if rep_out else qual_out.get("tier"),
@@ -123,7 +139,6 @@ def _run_summary(wf: WorkflowState) -> dict[str, Any]:
         "llm_output_tokens": wf.llm_output_tokens,
         "estimated_cost_usd": wf.estimated_cost_usd,
         "open_issues_count": len(wf.open_issues),
-        "bda_cycles": wf.bda_cycles,
         "executed_actions": wf.executed_actions,
         "deduplicated": getattr(wf, "_deduplicated", False),
     }
@@ -315,49 +330,36 @@ def build_cde_router(engine: Engine) -> APIRouter:
         return {
             "status": wf.status,
             "open_issues": [i.model_dump() for i in wf.open_issues],
-            "failed_stages": {k: v.failure_reason for k, v in wf.stages.items() if v.status in ("FAILED", "NEEDS_HUMAN_REVIEW")},
-            "final_review": wf.final_review,
+            "failed_stages": {k: v.failure_reason for k, v in wf.stages.items() if v.status == "FAILED"},
         }
 
     @router.get("/runs/{run_id}/report")
     def report(run_id: str):
         wf = load(run_id)
-        if wf.status not in ("AWAITING_BDA", "APPROVED_BY_BDA", "REJECTED_BY_BDA"):
-            raise HTTPException(409, f"Report is only released after Final Action Review passes (run is {wf.status}).")
+        rep = wf.stages.get("reporting")
+        if wf.status != "COMPLETED" or not rep or not rep.approved_output:
+            raise HTTPException(409, f"Report is not available yet (run is {wf.status}).")
         return {
-            "markdown": wf.stages["reporting"].approved_output["markdown"],
+            "markdown": rep.approved_output["markdown"],
             "status": wf.status,
-            "next_steps": wf.stages["reporting"].approved_output["next_steps"],
+            "next_steps": rep.approved_output["next_steps"],
         }
 
-    @router.post("/runs/{run_id}/bda-decision")
-    def decide(run_id: str, req: DecisionRequest):
-        load(run_id)
-        try:
-            wf = engine.submit_bda_decision(run_id, BDADecision(**req.model_dump()))
-        except ValueError as e:
-            raise HTTPException(409, str(e))
-        except Exception as e:  # pydantic validation of decision value
-            raise HTTPException(422, str(e))
-        return {"run_id": wf.run_id, "status": wf.status}
-
-    @router.post("/runs/{run_id}/actions/{step_id}")
-    def execute_action(run_id: str, step_id: str, actor: str = "BDA Lead"):
+    @router.post("/runs/{run_id}/sync-crm")
+    def sync_crm(run_id: str):
         wf = load(run_id)
-        gate = build_dakini_action_gate(engine.settings.dakini_db_path)
-        try:
-            message = gate.execute(wf, step_id, actor)
-        except ApprovalRequired as exc:
-            raise HTTPException(409, str(exc)) from exc
+        if wf.status != "COMPLETED":
+            raise HTTPException(409, f"Run must be COMPLETED before syncing to CRM (run is {wf.status}).")
+        message = sync_run_to_crm(wf, engine.settings.dakini_db_path)
         rec = {
-            "step_id": step_id,
-            "actor": actor,
+            "step_id": "NS-CRM",
+            "actor": "direct_sync",
             "message": message,
             "executed_at": datetime.now(timezone.utc).isoformat(),
         }
         wf.executed_actions.append(rec)
         engine.db.save(wf)
-        engine.db.event(wf.run_id, "ACTION_EXECUTED", agent="action_gate", **rec)
+        engine.db.event(wf.run_id, "CRM_SYNCED", agent="crm_sync", **rec)
         return {"success": True, **rec, "executed_actions": wf.executed_actions}
 
     @router.get("/runs/{run_id}/metrics")
@@ -368,6 +370,108 @@ def build_cde_router(engine: Engine) -> APIRouter:
         except SourceUnavailable as e:
             raise HTTPException(409, str(e))
         return compute_metrics(wf, engine.db.events(run_id), ctx, engine.llm.usage)
+
+    # ---------------- Client Discovery Flow ----------------
+    @router.post("/clients/discover")
+    def discover_clients(req: ClientDiscoverRequest):
+        try:
+            return discover_company_clients(
+                company=req.company,
+                website=req.website,
+                company_id=req.company_id,
+                parent_cde_run_id=req.parent_cde_run_id,
+                max_pages=req.max_pages,
+                use_llm=req.use_llm,
+                llm=engine.llm,
+                tenant_id=req.tenant_id,
+                db_path=engine.settings.dakini_db_path,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/clients")
+    def get_clients(
+        parent_company_id: str = "",
+        parent_cde_run_id: str = "",
+        parent_website: str = "",
+        search: str = "",
+        tenant_id: str = "",
+        limit: int = Query(default=200, ge=1, le=1000),
+    ):
+        return list_discovered_clients(
+            parent_company_id=parent_company_id,
+            parent_cde_run_id=parent_cde_run_id,
+            parent_website=parent_website,
+            search=search,
+            tenant_id=tenant_id,
+            limit=limit,
+            db_path=engine.settings.dakini_db_path,
+        )
+
+    @router.get("/clients/export")
+    def export_clients_csv(
+        parent_company_id: str = "",
+        parent_cde_run_id: str = "",
+        parent_website: str = "",
+        tenant_id: str = "",
+    ):
+        rows = list_discovered_clients(
+            parent_company_id=parent_company_id,
+            parent_cde_run_id=parent_cde_run_id,
+            parent_website=parent_website,
+            tenant_id=tenant_id,
+            limit=1000,
+            db_path=engine.settings.dakini_db_path,
+        )
+        fields = [
+            "client_id", "parent_company_name", "parent_website", "client_name",
+            "client_website", "client_industry", "service_provided", "relationship_type",
+            "evidence_type", "evidence_url", "evidence_snippet", "confidence",
+            "extraction_method", "enrichment_status", "client_phone", "client_email",
+            "client_city", "client_contact_person", "client_contact_role",
+            "client_company_id", "client_cde_run_id", "discovered_at",
+        ]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(r)
+        return Response(
+            content="\ufeff" + buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="discovered_clients.csv"'},
+        )
+
+    @router.post("/clients/{client_id}/enrich")
+    def enrich_client(client_id: str, req: ClientEnrichRequest):
+        try:
+            return enrich_discovered_client(
+                client_id=client_id,
+                website_override=req.website_override,
+                city=req.city,
+                industry=req.industry,
+                run_cde=req.run_cde,
+                cde_engine=engine,
+                db_path=engine.settings.dakini_db_path,
+            )
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @router.delete("/clients/{client_id}")
+    def remove_client(client_id: str):
+        deleted = delete_discovered_client(client_id, db_path=engine.settings.dakini_db_path)
+        if not deleted:
+            raise HTTPException(404, "client not found")
+        return {"deleted": True, "client_id": client_id}
+
+    @router.delete("/clients")
+    def clear_clients(parent_website: str = "", tenant_id: str = ""):
+        count = clear_discovered_clients(
+            parent_website=parent_website,
+            tenant_id=tenant_id,
+            db_path=engine.settings.dakini_db_path,
+        )
+        return {"deleted_count": count}
 
     return router
 

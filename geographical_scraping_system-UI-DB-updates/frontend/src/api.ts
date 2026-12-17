@@ -1,5 +1,8 @@
 import type {
+  ClientDiscoverResponse,
+  ClientEnrichResponse,
   DakiniCompany,
+  DiscoveredClient,
   EvidenceResponse,
   ExecutedAction,
   HealthResponse,
@@ -65,23 +68,60 @@ export const api = {
   getTrace: (runId: string) => request<TraceEvent[]>(`/runs/${encodeURIComponent(runId)}/trace`),
   getReport: (runId: string) => request<ReportResponse>(`/runs/${encodeURIComponent(runId)}/report`),
   getMetrics: (runId: string) => request<RunMetrics>(`/runs/${encodeURIComponent(runId)}/metrics`),
-  submitBdaDecision: (
-    runId: string,
-    payload: {
-      decision: "APPROVE" | "REJECT" | "REQUEST_MODIFICATIONS";
-      actor: string;
-      comments: string;
-      rework_stage: string | null;
-      next_step_decisions: Record<string, boolean>;
-    },
-  ) =>
-    request<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/bda-decision`, {
+  syncToCrm: (runId: string) =>
+    request<{ success: boolean; message: string; executed_actions: ExecutedAction[] }>(
+      `/runs/${encodeURIComponent(runId)}/sync-crm`,
+      { method: "POST" },
+    ),
+  discoverClients: (payload: {
+    company: string;
+    website: string;
+    company_id?: string;
+    parent_cde_run_id?: string;
+    max_pages?: number;
+    use_llm?: boolean;
+    tenant_id?: string;
+  }) =>
+    request<ClientDiscoverResponse>("/clients/discover", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  executeAction: (runId: string, stepId: string, actor: string) =>
-    request<{ success: boolean; message: string; executed_actions: ExecutedAction[] }>(
-      `/runs/${encodeURIComponent(runId)}/actions/${encodeURIComponent(stepId)}?actor=${encodeURIComponent(actor)}`,
-      { method: "POST" },
+  listClients: (params?: {
+    parent_company_id?: string;
+    parent_cde_run_id?: string;
+    parent_website?: string;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.parent_company_id) qs.set("parent_company_id", params.parent_company_id);
+    if (params?.parent_cde_run_id) qs.set("parent_cde_run_id", params.parent_cde_run_id);
+    if (params?.parent_website) qs.set("parent_website", params.parent_website);
+    if (params?.search) qs.set("search", params.search);
+    const s = qs.toString();
+    return request<DiscoveredClient[]>(`/clients${s ? `?${s}` : ""}`);
+  },
+  enrichClient: (
+    clientId: string,
+    payload: {
+      website_override?: string;
+      city?: string;
+      industry?: string;
+      run_cde?: boolean;
+    },
+  ) =>
+    request<ClientEnrichResponse>(`/clients/${encodeURIComponent(clientId)}/enrich`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  clientsExportUrl: (parentWebsite = "") =>
+    `${BASE}/clients/export${parentWebsite ? `?parent_website=${encodeURIComponent(parentWebsite)}` : ""}`,
+  deleteClient: (clientId: string) =>
+    request<{ deleted: boolean; client_id: string }>(`/clients/${encodeURIComponent(clientId)}`, {
+      method: "DELETE",
+    }),
+  clearClients: (parentWebsite = "") =>
+    request<{ deleted_count: number }>(
+      `/clients${parentWebsite ? `?parent_website=${encodeURIComponent(parentWebsite)}` : ""}`,
+      { method: "DELETE" },
     ),
 };
