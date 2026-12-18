@@ -1,0 +1,164 @@
+
+# ==================================================
+# PYTHON
+# ==================================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+
+# Frontend dependencies
+node_modules/
+frontend/node_modules/
+
+# Test and lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# ==================================================
+# ENVIRONMENT VARIABLES AND SECRETS
+# ==================================================
+
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Private API keys and local credentials
+secrets/
+credentials.json
+service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==================================================
+# DATA DIRECTORY AND SCRAPED DATASETS (ENTIRE FOLDER)
+# ==================================================
+
+data/*
+!data/evidence/
+!data/evidence/**
+
+# ==================================================
+# DOCUMENTATION AND SYSTEM REPORTS (ENTIRE FOLDER)
+# ==================================================
+
+docs/
+docs/**
+
+# ==================================================
+# ARCHIVED AND BACKUP DIRECTORIES
+# ==================================================
+
+archive_*/
+archives/
+backup*/
+backups/
+legacy_*/
+
+# ==================================================
+# REPORTS, WORD/OFFICE EXPORTS & BLUEPRINTS
+# ==================================================
+
+*.docx
+*.pdf
+*.xlsx
+*.xls
+*.csv
+
+# Root architecture and strategy reports
+DAKINI_COMPLETE_SYSTEM_REPORT.*
+PROJECT_WORK_COMPLETED_REPORT.*
+AI_SYSTEM_INTEGRATION_AND_EXPANSION_REPORT.*
+AI_AUTOMATION_REPORT.*
+AWS_SAAS_DEPLOYMENT_PLAN.*
+METRICS_REPORT.md
+upgraded_autonomous_system_architecture.md
+architecture_diagram.*
+ARCHITECTURE.md
+
+# Internal report generation scripts
+scripts/generate_complete_system_docx.py
+scripts/generate_docx_report.py
+
+# ==================================================
+# LOGS AND TEMPORARY FILES
+# ==================================================
+
+logs/
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+
+# ==================================================
+# DATABASES AND LOCAL STORAGE
+# ==================================================
+
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.wal
+
+# ==================================================
+# SEARXNG LOCAL CONFIGURATION
+# ==================================================
+
+# Local settings may contain the secret_key
+searxng/core-config/settings.yml
+
+# Local database and cache files
+searxng/data/
+searxng/cache/
+searxng/logs/
+
+# ==================================================
+# IDE AND EDITOR FILES
+# ==================================================
+
+.vscode/
+.idea/
+*.code-workspace
+
+# ==================================================
+# OPERATING SYSTEM FILES
+# ==================================================
+
+.DS_Store
+Thumbs.db
+Desktop.ini
+._*
+
+# ==================================================
+# OPTIONAL LOCAL TOOL FILES
+# ==================================================
+
+.python-version.local

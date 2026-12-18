@@ -1,0 +1,12 @@
+{
+  "source_id": "S3",
+  "url": "https://www.sarvam.ai/announcing-series-a",
+  "title": "Announcing Series A",
+  "publisher": "Sarvam AI",
+  "source_type": "OFFICIAL",
+  "published_date": null,
+  "text": "Sarvam's Series A announcement does not state a funding amount or date in the retrieved text.\nSarvam plans a full-stack offering for Generative AI covering research-led model training and an \"enterprise-grade platform for authoring and deployment.\"\nSarvam plans to train AI models for India's many languages and for voice-first interfaces.\nSarvam plans to co-build domain-specific models with Indian enterprises using their data.\nSarvam aims at \"layering GenAI on top of the highly successful India stack specifically for public-good applications.\"\nHemant Mohapatra, Partner at Lightspeed, says \"Lightspeed will be close partners and contribute with our deep capital stack.\"",
+  "retrieved_at": "2026-12-03T07:00:00+00:00",
+  "retrieval_method": "WebFetch (model-processed extract, transcribed one fact per line)",
+  "fidelity_note": "Extract of the page, not verbatim HTML. Wording may differ from the live page."
+}

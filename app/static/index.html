@@ -1,0 +1,1230 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Geographical Lead Scraping POC</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet">
+
+  <!-- Production Modular Stylesheet -->
+  <link rel="stylesheet" href="/static/styles.css?v=3.2.2" />
+</head>
+
+<body>
+  <div class="container">
+    <!-- Top Navigation Header -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <div class="brand-title">Dakini AI — <span>Geographical Lead Scraping & Autonomous Intelligence</span></div>
+          <div class="brand-subtitle">Location-Driven Autonomous Public-Web Discovery, Parallel Crawling & Multi-Metro
+            Verification Engine</div>
+        </div>
+      </div>
+      <div class="top-meta">
+        <button id="btnHeaderEnvSettings" type="button" class="status-badge" style="cursor: pointer; background: var(--surface-subtle);" onclick="openEnvSettingsModal('ai')" title="Configure .env API Keys, Gemini AI &amp; SMTP">
+          ⚙️ .env Config (<span id="hdrGeminiStatusText">Checking...</span>)
+        </button>
+        <button id="btnHeaderEmailOutreach" type="button" class="status-badge" style="cursor: pointer; background: var(--violet-bg);" onclick="switchMainWorkspace('outreach')">
+          ✉️ Email Outreach (<span id="emailHeaderCampaignCount">0</span>)
+        </button>
+        <a href="/cde" class="status-badge" style="text-decoration: none; background: var(--violet-btn); border-color: var(--violet-btn-hover);" title="Open Multi-Agent Customer Discovery Engine">
+          🧠 CDE Workbench (<span id="cdePendingBadge">0</span>) ↗
+        </a>
+        <div class="status-badge">
+          <span id="systemLiveDot" class="pulse-dot"></span>
+          <span id="systemLiveText">Engine Online</span>
+        </div>
+        <div class="status-badge">
+          v2.5 Location Pro
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace Switcher -->
+    <nav class="workspace-nav-bar" aria-label="Primary Workspaces">
+      <div class="workspace-pill-group">
+        <button id="btnWorkspaceScraper" type="button" class="workspace-nav-btn active" onclick="switchMainWorkspace('scraper')">
+          🔍 Geographical Lead Discovery &amp; CRM
+        </button>
+        <button id="btnWorkspaceOutreach" type="button" class="workspace-nav-btn" onclick="switchMainWorkspace('outreach')">
+          ✉️ AI Personalized Email Outreach
+        </button>
+      </div>
+      <div style="font-size: 12px; color: var(--text-muted); font-weight: 600;">
+        Connected to canonical <span style="font-family: var(--font-mono);">companies</span>, <span style="font-family: var(--font-mono);">company_evidence</span> &amp; CDE dossiers
+      </div>
+    </nav>
+
+    <div id="scraperWorkspaceSection">
+
+    <!-- Location Scope Control Bar (Location-First) -->
+    <section class="location-scope-panel">
+      <div class="location-scope-info">
+        <span class="location-pin-icon">📍</span>
+        <div>
+          <div class="location-title">
+            Active Market Scope: <span id="currentScopeTitle">Bhubaneswar, Odisha</span>
+          </div>
+          <div id="currentScopeSubtitle" class="location-subtext">
+            Displaying full business intelligence, verified phone leads & discovery data for this desired location.
+          </div>
+        </div>
+      </div>
+
+      <div class="location-mode-selector">
+        <button id="btnScopeLocationOnly" class="scope-toggle-btn active" type="button"
+          onclick="setScopeMode('location')">
+          📍 Desired Location View
+        </button>
+        <button id="btnScopeAllMetros" class="scope-toggle-btn" type="button" onclick="setScopeMode('all')">
+          🌐 All Metros Aggregate
+        </button>
+      </div>
+    </section>
+
+    <!-- Master Metric Cards (Adapts to Desired Location or All Metros) -->
+    <section class="metric-grid">
+      <!-- Card 1: Phone-Verified Leads in Location -->
+      <div class="metric-card">
+        <div class="metric-header">
+          <span id="card1Label" class="metric-label">Location Phone Leads</span>
+          <div class="metric-icon-wrap">📞</div>
+        </div>
+        <div id="quickPhoneCount" class="metric-value">...</div>
+        <div class="metric-actions">
+          <button id="btnViewMasterPhone" class="btn-action-sm btn-violet-solid" type="button">
+            View Leads
+          </button>
+          <a id="linkExportPhoneCsv" href="/api/export/phone-leads?city=Bhubaneswar"
+            class="btn-action-sm btn-violet-outline" download="bhubaneswar_leads_with_phone.csv">
+            CSV Export
+          </a>
+        </div>
+      </div>
+
+      <!-- Card 2: Qualified Leads in Location -->
+      <div class="metric-card">
+        <div class="metric-header">
+          <span id="card2Label" class="metric-label">Location Qualified</span>
+          <div class="metric-icon-wrap">🎯</div>
+        </div>
+        <div id="quickQualifiedCount" class="metric-value">...</div>
+        <div class="metric-actions">
+          <button id="btnViewMasterQualified" class="btn-action-sm btn-violet-solid" type="button">
+            View Leads
+          </button>
+          <a id="linkExportQualifiedCsv" href="/api/export/companies?city=Bhubaneswar"
+            class="btn-action-sm btn-violet-outline" download="bhubaneswar_companies_leads.csv">
+            CSV Export
+          </a>
+        </div>
+      </div>
+
+      <!-- Card 3: Discovery Candidates in Location -->
+      <div class="metric-card">
+        <div class="metric-header">
+          <span id="card3Label" class="metric-label">Location Discovery</span>
+          <div class="metric-icon-wrap">🌐</div>
+        </div>
+        <div id="quickDiscoveryCount" class="metric-value">...</div>
+        <div class="metric-actions">
+          <button id="btnViewMasterDiscovery" class="btn-action-sm btn-violet-solid" type="button">
+            View Data
+          </button>
+          <a id="linkExportDiscoveryCsv" href="/api/export/discovery" class="btn-action-sm btn-violet-outline"
+            download="all_discovery_data.csv">
+            CSV Export
+          </a>
+        </div>
+      </div>
+
+      <!-- Card 4: Master Multi-Sheet Excel -->
+      <div class="metric-card">
+        <div class="metric-header">
+          <span class="metric-label">Master Workbook</span>
+          <div class="metric-icon-wrap">📊</div>
+        </div>
+        <div class="metric-value"
+          style="font-size: 20px; line-height: 1.5; color: var(--text-black); font-weight: 800;">
+          6 Sheets Synced
+        </div>
+        <div class="metric-actions">
+          <a href="/api/export/excel" class="btn-action-sm btn-violet-solid" style="width: 100%;"
+            download="dakini_master_leads_and_discovery.xlsx">
+            Download Excel (.xlsx)
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Targeted Scrape Form Workspace -->
+    <section class="card">
+      <form id="scrapeForm">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="city">Target City</label>
+            <input id="city" class="form-input" value="Bhubaneswar" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="state">State (Optional)</label>
+            <input id="state" class="form-input" placeholder="e.g. Odisha" value="Odisha" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="category">Industry Vertical</label>
+            <input id="category" class="form-input" value="Digital Marketing" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="limit">Target Lead Limit</label>
+            <input id="limit" class="form-input" type="number" min="1" max="10000" value="200" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="webhookUrl">Target Webhook URL (Optional or .env)</label>
+            <input id="webhookUrl" class="form-input" placeholder="https://webhook.site/... (or .env fallback)" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="batchSize">Webhook Batch Size N (Default: 10)</label>
+            <input id="batchSize" class="form-input" type="number" min="1" max="1000" value="10" placeholder="10" />
+          </div>
+        </div>
+
+        <!-- Quick Pick Presets -->
+        <div class="preset-container">
+          <span class="preset-label">Quick Cities:</span>
+          <button type="button" class="preset-pill active"
+            onclick="selectPresetCity('Bhubaneswar', 'Odisha', this)">Bhubaneswar</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Mumbai', 'Maharashtra', this)">Mumbai</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Bengaluru', 'Karnataka', this)">Bengaluru</button>
+          <button type="button" class="preset-pill" onclick="selectPresetCity('Delhi', 'Delhi', this)">Delhi</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Hyderabad', 'Telangana', this)">Hyderabad</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Pune', 'Maharashtra', this)">Pune</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Kolkata', 'West Bengal', this)">Kolkata</button>
+          <button type="button" class="preset-pill"
+            onclick="selectPresetCity('Chennai', 'Tamil Nadu', this)">Chennai</button>
+        </div>
+
+        <div class="preset-container">
+          <span class="preset-label">Quick Verticals:</span>
+          <button type="button" class="preset-pill active"
+            onclick="setPresetCategory('Digital Marketing', this)">Digital Marketing</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('Real Estate', this)">Real
+            Estate</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('Healthcare', this)">Healthcare</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('Software Development', this)">Software
+            Development</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('IT Services', this)">IT
+            Services</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('Business Services', this)">Business
+            Services</button>
+          <button type="button" class="preset-pill" onclick="setPresetCategory('Travel', this)">Travel</button>
+        </div>
+
+        <!-- Filter Row -->
+        <div class="filter-toggle-row">
+          <label class="checkbox-wrap">
+            <input type="checkbox" id="phoneRequired" checked />
+            <span class="checkbox-text">Strictly prioritize & filter leads with verified phone numbers</span>
+          </label>
+          <label class="checkbox-wrap">
+            <input type="checkbox" id="multiLocalityCampaign" checked />
+            <span class="checkbox-text">🚀 Multi-Locality Deep Campaign (Cumulative A+B Strategy for 100+ to 1000+
+              leads)</span>
+          </label>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <label class="checkbox-wrap">
+              <input type="checkbox" id="runCdeTopN" />
+              <span class="checkbox-text">🧠 Auto-run CDE Deep Discovery on top</span>
+            </label>
+            <select id="runCdeTopNCount" aria-label="Number of leads for auto CDE"
+              style="padding: 3px 8px; font-size: 12px; font-weight: 700; border: 1px solid var(--border-light); border-radius: 6px; background: #fff;">
+              <option value="3" selected>3</option>
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50">50 (Top Batch)</option>
+            </select>
+            <span class="checkbox-text" style="font-size: 12.5px;">qualified leads</span>
+            <label class="checkbox-wrap" style="margin-left: 6px;">
+              <input type="checkbox" id="autoRedirectCde" checked />
+              <span class="checkbox-text">↗ Auto-open CDE Workbench on finish</span>
+            </label>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <input id="icpRequiredSignals" type="text" placeholder="Optional ICP signals (e.g. SEO, cloud, ISO)"
+              style="padding: 5px 9px; font-size: 12px; border: 1px solid var(--border-light); border-radius: 6px; min-width: 220px;" />
+            <input id="icpExclusionSignals" type="text" placeholder="Exclude signals (optional)"
+              style="padding: 5px 9px; font-size: 12px; border: 1px solid var(--border-light); border-radius: 6px; min-width: 170px;" />
+          </div>
+          <div style="font-size: 13px; color: var(--text-black); font-weight: 800;">
+            ⚡ Parallel Multi-Threaded Crawler (Concurrency: 1-32)
+          </div>
+        </div>
+
+        <button id="submitButton" class="btn-submit-scrape" type="submit">
+          ⚡ Start Geographical Scrape for <span id="submitCityName">Bhubaneswar</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- Status Banner -->
+    <div id="status" class="status-banner">
+      Ready. Enter a location and start a scrape, or select one of the location tabs below.
+    </div>
+
+    <!-- Live Campaign Progress Panel (Cumulative A+B Strategy) -->
+    <div id="campaignProgressPanel" class="card"
+      style="display: none; margin-top: 14px; margin-bottom: 14px; border: 1.5px solid var(--primary-violet); background: #faf8ff; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.08);">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div class="pulse-dot" style="background: var(--primary-violet);"></div>
+          <div style="font-size: 15px; font-weight: 800; color: var(--primary-violet);" id="campaignTitle">
+            Autonomous Multi-Locality Campaign
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <span id="campaignShardBadge" class="badge badge-qualified">Shard 0/0</span>
+          <button id="btnStopCampaign" class="btn-action-sm btn-violet-outline" type="button"
+            onclick="stopRunningCampaign()">Stop Campaign</button>
+        </div>
+      </div>
+      <div
+        style="margin-top: 10px; width: 100%; background: #e8e0f8; border-radius: 8px; height: 12px; overflow: hidden; box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);">
+        <div id="campaignProgressBar"
+          style="width: 2%; height: 100%; background: linear-gradient(90deg, #7c3aed, #a855f7, #6366f1); border-radius: 8px; transition: width 0.4s ease-in-out;"></div>
+      </div>
+      <div
+        style="display: flex; justify-content: space-between; margin-top: 8px; font-size: 12.5px; color: var(--text-black);">
+        <div><strong>Current Hub:</strong> <span id="campaignCurrentShard">Initializing...</span></div>
+        <div><strong>Accumulated:</strong> <span id="campaignLeadsCount"
+            style="font-weight: 800; color: var(--primary-violet);">0</span> leads (<span
+            id="campaignPercentText">0%</span>)</div>
+      </div>
+      <!-- Real-Time Activity Ticker -->
+      <div id="campaignActivityTicker"
+        style="margin-top: 8px; padding: 6px 10px; background: #f3edff; border-radius: 6px; font-size: 12px; color: var(--primary-violet); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; border: 1px solid #e5d9f8;">
+        <span class="pulse-dot" style="width: 6px; height: 6px; background: var(--primary-violet); flex-shrink: 0;"></span>
+        <span id="campaignTickerText" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Initializing autonomous multi-cluster engine...</span>
+      </div>
+    </div>
+
+    <!-- Live Scrape Metric Yield Stats -->
+    <div id="stats" class="stat-cards-row" style="display: none;"></div>
+
+    <!-- Dedicated Direct CSV Downloads for Scraped Location -->
+    <div id="runExportContainer" class="run-download-panel" style="display: none;">
+      <div class="run-download-header">Direct CSV Exports from this Run:</div>
+      <div class="run-download-bar">
+        <a id="runPhoneCsvLink" class="btn-action-sm btn-violet-solid" style="display: none;" download>
+          📞 Download Run Phone Leads (CSV)
+        </a>
+        <a id="runQualifiedCsvLink" class="btn-action-sm btn-violet-solid" style="display: none;" download>
+          🎯 Download Run Qualified Leads (CSV)
+        </a>
+        <a id="runDiscoveryCsvLink" class="btn-action-sm btn-violet-outline" style="display: none;" download>
+          🌐 Download Run Discovery All (CSV)
+        </a>
+      </div>
+    </div>
+
+    <!-- CRM Integration & Webhook Sync Section -->
+    <section class="card crm-panel" style="margin-top: 18px; margin-bottom: 20px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 24px;">🔌</span>
+          <div>
+            <div style="font-size: 16px; font-weight: 800; color: var(--text-black);">
+              CRM & Webhook Integration Hub
+            </div>
+            <div style="font-size: 13px; color: var(--text-subtle);">
+              Sync verified leads in real-time to HubSpot, Zoho CRM, Generic REST, or Universal Webhook endpoints.
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btnSyncCurrentCityCRM" class="btn-action-sm btn-violet-solid" type="button">
+            🚀 Push <span id="crmSyncCityName">Bhubaneswar</span> Leads to CRM
+          </button>
+          <button id="btnToggleCRMForm" class="btn-action-sm btn-violet-outline" type="button">
+            ➕ Add Destination
+          </button>
+          <button id="btnToggleCRMLogs" class="btn-action-sm btn-violet-outline" type="button">
+            📜 Audit Logs (<span id="crmLogsCount">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <!-- Add Destination Form (Expandable) -->
+      <div id="crmFormContainer"
+        style="display: none; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-light);">
+        <form id="crmDestinationForm">
+          <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+            <div class="form-group">
+              <label class="form-label" for="crmCustomerName">Customer / Client Name</label>
+              <input id="crmCustomerName" class="form-input" placeholder="e.g. Vertex Media Sales" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="crmTypeSelect">Target CRM / System</label>
+              <select id="crmTypeSelect" class="form-input">
+                <option value="webhook">Universal Webhook (JSON)</option>
+                <option value="hubspot">HubSpot (Companies API)</option>
+                <option value="zoho">Zoho CRM (Leads API)</option>
+                <option value="generic_rest">Generic REST API</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="crmTargetUrl">Webhook / API Endpoint URL</label>
+              <input id="crmTargetUrl" class="form-input" placeholder="https://api.crm.com/v1/leads or webhook URL"
+                required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="crmApiKey">API Key / Bearer Token (Optional)</label>
+              <input id="crmApiKey" class="form-input" type="password"
+                placeholder="e.g. pat-na1-xxxx or Bearer token" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="crmCityFilter">City Filter (Comma-separated or *)</label>
+              <input id="crmCityFilter" class="form-input" value="*" placeholder="e.g. Delhi, Mumbai, or *" />
+            </div>
+          </div>
+
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px;">
+            <div style="display: flex; gap: 16px; align-items: center;">
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="crmAutoSync" checked />
+                <span class="checkbox-text">Auto-sync upon scrape completion</span>
+              </label>
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="crmIsActive" checked />
+                <span class="checkbox-text">Active destination</span>
+              </label>
+            </div>
+
+            <div style="display: flex; gap: 8px;">
+              <button id="btnTestCRMPing" class="btn-action-sm btn-violet-outline" type="button">
+                🔍 Test Ping
+              </button>
+              <button class="btn-action-sm btn-violet-solid" type="submit">
+                💾 Save Destination
+              </button>
+            </div>
+          </div>
+          <div id="crmFormStatus" style="font-size: 13px; margin-top: 10px; display: none;"></div>
+        </form>
+      </div>
+
+      <!-- Configured Destinations Grid -->
+      <div id="crmDestinationsList"
+        style="margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px;">
+        <!-- Populated via JS -->
+      </div>
+
+      <!-- CRM Audit Logs Section (Expandable) -->
+      <div id="crmLogsContainer"
+        style="display: none; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-light);">
+        <div style="font-size: 14px; font-weight: 700; margin-bottom: 8px; color: var(--text-black);">
+          Recent CRM Dispatches & Audit Trail
+        </div>
+        <div
+          style="max-height: 220px; overflow-y: auto; border: 1px solid var(--border-light); border-radius: var(--radius-sm);">
+          <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;">
+            <thead style="background: var(--surface-subtle); border-bottom: 1px solid var(--border-light);">
+              <tr>
+                <th style="padding: 8px 12px;">Time (UTC)</th>
+                <th style="padding: 8px 12px;">Customer</th>
+                <th style="padding: 8px 12px;">CRM Type</th>
+                <th style="padding: 8px 12px;">City</th>
+                <th style="padding: 8px 12px;">Leads</th>
+                <th style="padding: 8px 12px;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="crmLogsTableBody">
+              <!-- Populated via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dataset Switcher Bar -->
+    <div class="dataset-switcher-bar">
+      <div class="switcher-pill-group">
+        <button id="tabPhoneLeads" class="tab-pill active-phone" type="button">
+          📞 Leads With Phone
+          <span id="phoneCountBadge" class="counter-badge">0</span>
+        </button>
+        <button id="tabQualifiedLeads" class="tab-pill" type="button">
+          🎯 Qualified Leads
+          <span id="qualifiedCountBadge" class="counter-badge">0</span>
+        </button>
+        <button id="tabAllDiscovery" class="tab-pill" type="button">
+          🌐 Discovery Candidates
+          <span id="discoveryCountBadge" class="counter-badge">0</span>
+        </button>
+      </div>
+
+      <input id="tableSearchInput" class="table-search-input" type="text"
+        placeholder="🔍 Filter rows by company, address, phone..." />
+    </div>
+
+    <!-- Master Results Table Container -->
+    <div id="resultsContainer"></div>
+    </div><!-- /#scraperWorkspaceSection -->
+
+    <!-- ================================================================
+         AI-POWERED PERSONALIZED EMAIL OUTREACH WORKSPACE
+         ================================================================ -->
+    <section id="emailOutreachWorkspace" style="display: none;">
+      <div class="outreach-hero-strip">
+        <div>
+          <div style="font-size: 16px; font-weight: 800; color: var(--text-black);">
+            ✉️ AI Personalized Email Outreach
+          </div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+            Pick verified leads → generate grounded drafts → review &amp; send cleanly.
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          <span id="emailProviderStatusBadge" class="outreach-badge warn">Checking SMTP...</span>
+          <button type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 6px 10px; font-size: 12px;" onclick="openEnvSettingsModal('email')">
+            ⚙️ SMTP &amp; AI Keys
+          </button>
+          <button id="btnToggleEmailApiKeyBar" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 6px 10px; font-size: 12px;" onclick="const b=document.getElementById('emailApiKeyBar'); if(b) b.style.display=b.style.display==='none'?'flex':'none';">
+            🔑 API Key
+          </button>
+        </div>
+      </div>
+
+      <div id="emailApiKeyBar" style="display: none; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-sm);">
+        <span style="font-size: 12px; font-weight: 700; color: #92400e;">Outreach Admin API Key:</span>
+        <input id="emailApiKeyInput" type="password" class="form-input" style="max-width: 240px; padding: 6px 10px; font-size: 12px;" placeholder="Enter EMAIL_OUTREACH_API_KEY" />
+        <button id="btnSaveEmailApiKey" type="button" class="btn-action-sm btn-violet-solid" style="flex: none;">Apply Key</button>
+      </div>
+
+      <!-- Segmented Step Navigation -->
+      <div class="outreach-subnav">
+        <button id="subtabEmailSetup" type="button" class="outreach-subtab-btn active" onclick="switchOutreachSubtab('setup')">
+          1. Setup
+        </button>
+        <button id="subtabEmailCampaigns" type="button" class="outreach-subtab-btn" onclick="switchOutreachSubtab('campaigns')">
+          2. Campaigns &amp; Leads
+        </button>
+        <button id="subtabEmailReview" type="button" class="outreach-subtab-btn" onclick="switchOutreachSubtab('review')">
+          3. Preview &amp; Approve (<span id="emailReviewBadge">0</span>)
+        </button>
+        <button id="subtabEmailQueue" type="button" class="outreach-subtab-btn" onclick="switchOutreachSubtab('queue')">
+          4. Queue &amp; Analytics
+        </button>
+      </div>
+
+      <div id="emailOutreachBanner" class="status-banner" style="display: none; margin-bottom: 14px;"></div>
+
+      <!-- TAB 1: Compact SMTP Status + Sender Profile -->
+      <div id="outreachPaneSetup">
+        <!-- Compact SMTP Strip -->
+        <div class="outreach-status-strip">
+          <div id="emailProviderConfigDetails" style="font-size: 12.5px; flex: 1; min-width: 240px;">
+            Loading SMTP status...
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <span id="emailTestConnectionResult" style="font-size: 12px;"></span>
+            <button id="btnOpenEnvFromOutreach" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;" onclick="openEnvSettingsModal('email')">
+              ⚙️ Configure SMTP
+            </button>
+            <button id="btnTestSmtpConnection" type="button" class="btn-action-sm btn-violet-solid" style="flex: none;">
+              🔍 Test SMTP
+            </button>
+          </div>
+        </div>
+
+        <!-- Clean Sender Business Profile Card -->
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <h3 style="font-size: 15px; font-weight: 800;">Sender Business Profile</h3>
+              <p style="font-size: 12px; color: var(--text-subtle);">
+                Tell Dakini who is sending so personalized emails reflect your real offering without fabrication.
+              </p>
+            </div>
+            <button type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 6px 12px; font-size: 12px;" onclick="fillSampleSenderProfile()">
+              ✨ Fill Sample
+            </button>
+          </div>
+
+          <form id="senderProfileForm">
+            <input type="hidden" id="senderProfileId" />
+            <div class="outreach-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="spProfileName">Profile Label</label>
+                <input id="spProfileName" class="form-input" placeholder="e.g. Dakini B2B Growth Team" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="spSenderName">Your Name</label>
+                <input id="spSenderName" class="form-input" placeholder="e.g. Ananya Rao" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="spSenderEmail">Your Email</label>
+                <input id="spSenderEmail" type="email" class="form-input" placeholder="you@yourcompany.com" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="spCompanyName">Your Company</label>
+                <input id="spCompanyName" class="form-input" placeholder="e.g. Dakini Growth Systems" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="spProductsServices">What You Offer</label>
+                <input id="spProductsServices" class="form-input" placeholder="e.g. AI lead research &amp; CRM automation" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="spTone">Preferred Tone</label>
+                <select id="spTone" class="form-input">
+                  <option value="professional">Professional</option>
+                  <option value="consultative">Consultative</option>
+                  <option value="concise_executive">Concise Executive</option>
+                  <option value="friendly_b2b">Friendly B2B</option>
+                  <option value="direct">Direct</option>
+                </select>
+              </div>
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label class="form-label" for="spValueProp">Core Value Proposition</label>
+                <input id="spValueProp" class="form-input" placeholder="e.g. Help agencies cut manual account research before discovery calls." required />
+              </div>
+            </div>
+
+            <details class="outreach-accordion">
+              <summary>
+                <span>📝 Optional Details (Role, Website, USP, Target ICP &amp; Signature)</span>
+                <span style="font-size: 11px; color: var(--text-muted);">Expand ▾</span>
+              </summary>
+              <div class="outreach-form-grid">
+                <div class="form-group">
+                  <label class="form-label" for="spDesignation">Sender Designation</label>
+                  <input id="spDesignation" class="form-input" placeholder="e.g. Head of Partnerships" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="spCompanyWebsite">Company Website</label>
+                  <input id="spCompanyWebsite" class="form-input" placeholder="https://yourcompany.com" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="spUsp">Unique Selling Proposition (USP)</label>
+                  <input id="spUsp" class="form-input" placeholder="e.g. Evidence-grounded briefs without manual research" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="spTargetProfile">Target Customer Profile</label>
+                  <input id="spTargetProfile" class="form-input" placeholder="e.g. B2B digital marketing agencies in India" />
+                </div>
+                <div class="form-group" style="grid-column: 1 / -1;">
+                  <label class="form-label" for="spCompanyDesc">Company Summary</label>
+                  <input id="spCompanyDesc" class="form-input" placeholder="Concise summary of what your company builds or delivers" />
+                </div>
+                <div class="form-group" style="grid-column: 1 / -1;">
+                  <label class="form-label" for="spSignature">Default Email Signature</label>
+                  <textarea id="spSignature" class="outreach-textarea" style="min-height: 64px;" placeholder="Ananya Rao&#10;Head of Partnerships, Dakini Growth Systems"></textarea>
+                </div>
+              </div>
+            </details>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px;">
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="spIsDefault" checked />
+                <span class="checkbox-text" style="font-size: 12.5px;">Set as default profile</span>
+              </label>
+              <button type="submit" class="btn-action-sm btn-violet-solid" style="flex: none; padding: 9px 18px;">💾 Save Sender Profile</button>
+            </div>
+          </form>
+          <div id="senderProfilesList" style="margin-top: 14px;"></div>
+
+          <details class="outreach-accordion" style="margin-top: 16px;">
+            <summary>
+              <span>⚡ Automatic Post-Scrape Rules (Optional)</span>
+              <span style="font-size: 11px; color: var(--text-muted);">Expand ▾</span>
+            </summary>
+            <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+              <button id="btnToggleAutomationForm" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 5px 10px; font-size: 11.5px;">
+                ➕ New Auto-Rule
+              </button>
+            </div>
+            <form id="emailAutomationRuleForm" style="display: none; margin-bottom: 12px; padding: 12px; background: #fff; border: 1px solid var(--border-light); border-radius: var(--radius-sm);">
+              <div class="outreach-form-grid">
+                <div class="form-group">
+                  <label class="form-label" for="autoRuleName">Rule Name</label>
+                  <input id="autoRuleName" class="form-input" placeholder="e.g. Mumbai Agency Auto-Draft" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="autoRuleCity">Target City (* = any)</label>
+                  <input id="autoRuleCity" class="form-input" value="*" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="autoRuleIndustry">Target Industry (* = any)</label>
+                  <input id="autoRuleIndustry" class="form-input" value="*" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="autoRuleSenderId">Sender Profile</label>
+                  <select id="autoRuleSenderId" class="form-input"></select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="autoRuleApproval">Approval Mode</label>
+                  <select id="autoRuleApproval" class="form-input">
+                    <option value="manual">Manual Review Required (Default)</option>
+                    <option value="automatic">Automatic Approval</option>
+                  </select>
+                </div>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+                <label class="checkbox-wrap">
+                  <input type="checkbox" id="autoRuleAutoSend" />
+                  <span class="checkbox-text" style="font-size: 12px;">Auto-queue &amp; send after scrape</span>
+                </label>
+                <button type="submit" class="btn-action-sm btn-violet-solid" style="flex: none;">💾 Save Rule</button>
+              </div>
+            </form>
+            <div id="emailAutomationRulesList" style="font-size: 12px; color: var(--text-muted);">Loading rules...</div>
+          </details>
+        </div>
+      </div>
+
+      <!-- TAB 2: Create Email Campaign + Lead Selection + Email Generation -->
+      <div id="outreachPaneCampaigns" style="display: none;">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+            <h3 style="font-size: 15px; font-weight: 800;">Step 1 · Select Eligible Leads</h3>
+            <span id="eligibleLeadsSummary" style="font-size: 12px; color: var(--text-muted);"></span>
+          </div>
+
+          <div class="outreach-filter-bar">
+            <div class="form-group">
+              <label class="form-label" for="leadFilterScrapeCampaign">Source Campaign</label>
+              <select id="leadFilterScrapeCampaign" class="form-input">
+                <option value="">All Campaigns / Master Companies DB</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="leadFilterCity">City</label>
+              <input id="leadFilterCity" class="form-input" placeholder="All cities (e.g. Mumbai)" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="leadFilterIndustry">Industry</label>
+              <input id="leadFilterIndustry" class="form-input" placeholder="e.g. Digital Marketing" />
+            </div>
+            <button id="btnQueryEligibleLeads" type="button" class="btn-action-sm btn-violet-solid" style="height: 38px; padding: 0 16px;">
+              🔍 Find Eligible Leads
+            </button>
+          </div>
+
+          <details class="outreach-accordion">
+            <summary>
+              <span>🎛 More Lead Filters (Size, Readiness Score, CDE Tier, Evidence Gate)</span>
+              <span style="font-size: 11px; color: var(--text-muted);">Optional ▾</span>
+            </summary>
+            <div class="outreach-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="leadFilterSize">Company Size</label>
+                <input id="leadFilterSize" class="form-input" placeholder="e.g. 11-50 (optional)" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="leadFilterMinScore">Min Readiness Score</label>
+                <input id="leadFilterMinScore" type="number" min="0" max="100" value="0" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="leadFilterCdeTier">CDE Tier</label>
+                <select id="leadFilterCdeTier" class="form-input">
+                  <option value="">Any CDE Tier</option>
+                  <option value="HIGH_PRIORITY">HIGH_PRIORITY</option>
+                  <option value="MEDIUM_QUALIFIED_WITH_CAVEATS">MEDIUM_QUALIFIED_WITH_CAVEATS</option>
+                  <option value="LOW_PRIORITY">LOW_PRIORITY</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="leadFilterPriorityBand">Unified Priority Band</label>
+                <select id="leadFilterPriorityBand" class="form-input">
+                  <option value="">Any Priority Band</option>
+                  <option value="P1_IMMEDIATE">P1_IMMEDIATE</option>
+                  <option value="P2_PROMISING">P2_PROMISING</option>
+                  <option value="P3_NURTURE">P3_NURTURE</option>
+                  <option value="CONFLICT_CHECK">CONFLICT_CHECK</option>
+                </select>
+              </div>
+            </div>
+            <div style="display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px;">
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="leadFilterRequireEvidence" checked />
+                <span class="checkbox-text" style="font-size: 12px;">Require email extraction evidence</span>
+              </label>
+              <label class="checkbox-wrap">
+                <input type="checkbox" id="leadFilterRequireCde" />
+                <span class="checkbox-text" style="font-size: 12px;">Require completed CDE deep research</span>
+              </label>
+            </div>
+          </details>
+
+          <div id="eligibleLeadsTableContainer" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="outreach-two-col">
+          <!-- Create Email Campaign Form -->
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h3 style="font-size: 15px; font-weight: 800;">Step 2 · Create Campaign</h3>
+              <button type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 5px 10px; font-size: 11.5px;" onclick="fillSampleCampaign()">
+                ✨ Fill Sample
+              </button>
+            </div>
+            <form id="createEmailCampaignForm">
+              <div class="outreach-form-grid">
+                <div class="form-group">
+                  <label class="form-label" for="ecName">Campaign Name</label>
+                  <input id="ecName" class="form-input" placeholder="e.g. Agency Q4 Outreach" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="ecSenderProfileId">Sender Profile</label>
+                  <select id="ecSenderProfileId" class="form-input" required></select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="ecTone">Email Tone</label>
+                  <select id="ecTone" class="form-input">
+                    <option value="professional">Professional</option>
+                    <option value="consultative">Consultative</option>
+                    <option value="concise_executive">Concise Executive</option>
+                    <option value="friendly_b2b">Friendly B2B</option>
+                    <option value="direct">Direct</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="ecMaxRecipients">Max Recipients</label>
+                  <input id="ecMaxRecipients" type="number" min="1" max="2000" value="50" class="form-input" />
+                </div>
+                <div class="form-group" style="grid-column: 1 / -1;">
+                  <label class="form-label" for="ecCta">Call to Action</label>
+                  <input id="ecCta" class="form-input" placeholder="e.g. Open to a brief 15-minute intro call next week?" />
+                </div>
+              </div>
+
+              <details class="outreach-accordion">
+                <summary>
+                  <span>⚙️ Campaign Overrides &amp; Delivery Mode</span>
+                  <span style="font-size: 11px; color: var(--text-muted);">Optional ▾</span>
+                </summary>
+                <div class="outreach-form-grid">
+                  <div class="form-group">
+                    <label class="form-label" for="ecPromotedOffering">Promoted Offering</label>
+                    <input id="ecPromotedOffering" class="form-input" placeholder="Uses sender profile if blank" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="ecDailyLimit">Daily Sending Limit</label>
+                    <input id="ecDailyLimit" type="number" min="1" max="1000" value="25" class="form-input" />
+                  </div>
+                  <div class="form-group" style="grid-column: 1 / -1;">
+                    <label class="form-label" for="ecObjective">Campaign Objective</label>
+                    <input id="ecObjective" class="form-input" placeholder="e.g. Book introductory discovery conversations" />
+                  </div>
+                  <div class="form-group" style="grid-column: 1 / -1;">
+                    <label class="form-label" for="ecValueProp">Value Proposition Override</label>
+                    <input id="ecValueProp" class="form-input" placeholder="Leave blank to use sender profile value proposition" />
+                  </div>
+                </div>
+                <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px;">
+                  <label class="checkbox-wrap">
+                    <input type="checkbox" id="ecUseLlm" checked />
+                    <span class="checkbox-text" style="font-size: 12px;">Use AI LLM personalization (auto-fallback if unavailable)</span>
+                  </label>
+                  <label class="checkbox-wrap">
+                    <input type="checkbox" id="ecAutoSend" />
+                    <span class="checkbox-text" style="font-size: 12px;">Auto-approve &amp; send (default: dry-run preview)</span>
+                  </label>
+                </div>
+              </details>
+
+              <div style="margin-top: 14px;">
+                <button type="submit" class="btn-submit-scrape">
+                  ✨ Create Campaign &amp; Generate Drafts
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Existing Email Campaigns List -->
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h3 style="font-size: 15px; font-weight: 800;">Recent Campaigns</h3>
+              <button id="btnRefreshEmailCampaigns" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 5px 10px;">🔄 Refresh</button>
+            </div>
+            <div id="emailCampaignsList">Loading email campaigns...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Email Preview and Approval Interface -->
+      <div id="outreachPaneReview" style="display: none;">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <h3 style="font-size: 15px; font-weight: 800;">
+                Review &amp; Approve — <span id="reviewCampaignTitle">Select a campaign</span>
+              </h3>
+              <p style="font-size: 12px; color: var(--text-subtle);">
+                Inspect AI drafts, citations, and edit or approve before any email enters the queue.
+              </p>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button id="btnGenerateMoreDrafts" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">✨ Generate</button>
+              <button id="btnApproveSelectedEmails" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">✅ Approve Selected</button>
+              <button id="btnApproveAllEmails" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">✅ Approve All</button>
+              <button id="btnSendSelectedEmails" type="button" class="btn-action-sm btn-violet-solid" style="flex: none;">📤 Send Selected</button>
+              <button id="btnSendAllApprovedEmails" type="button" class="btn-action-sm btn-violet-solid" style="flex: none;">🚀 Send Approved</button>
+            </div>
+          </div>
+          <div id="emailMessagesReviewContainer">
+            <div class="status-banner">Select or create an email campaign to preview and approve generated messages.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: Sending Queue, Follow-ups, Campaign Activity & Analytics -->
+      <div id="outreachPaneQueue" style="display: none;">
+        <!-- Analytics Summary -->
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+            <div>
+              <h3 style="font-size: 15px; font-weight: 800;">Queue &amp; Campaign Analytics</h3>
+              <div id="analyticsDeliveryNote" style="font-size: 11.5px; color: var(--text-subtle);">
+                SMTP acceptance confirms mail-relay handoff only; it does not prove inbox delivery.
+              </div>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button id="btnQueueProcessNow" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">⚡ Process Queue</button>
+              <button id="btnPauseEmailCampaign" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">⏸ Pause</button>
+              <button id="btnResumeEmailCampaign" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">▶ Resume</button>
+              <button id="btnCancelEmailCampaign" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; color: #dc2626;">⛔ Cancel</button>
+              <a id="linkExportCampaignCsv" href="#" class="btn-action-sm btn-violet-solid" style="flex: none; display: none;" download>📥 CSV</a>
+            </div>
+          </div>
+          <div id="emailAnalyticsGrid" class="stat-cards-row" style="grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));"></div>
+        </div>
+
+        <div class="outreach-two-col">
+          <!-- Activity Logs -->
+          <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <h3 style="font-size: 14.5px; font-weight: 800;">Activity &amp; Audit Logs</h3>
+              <button id="btnRefreshEmailLogs" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 4px 10px; font-size: 11.5px;">🔄 Refresh</button>
+            </div>
+            <div id="emailActivityLogsContainer" style="max-height: 280px; overflow-y: auto; font-size: 12px;"></div>
+          </div>
+
+          <!-- Permanent Suppression / Opt-out Registry + Follow-ups -->
+          <div class="card">
+            <h3 style="font-size: 14.5px; font-weight: 800; margin-bottom: 8px;">Opt-Out List &amp; Follow-ups</h3>
+            <form id="addSuppressionForm" style="display: flex; gap: 8px; margin-bottom: 10px;">
+              <input id="suppEmailInput" type="email" class="form-input" style="padding: 7px 10px; font-size: 12.5px;" placeholder="Add opted-out email address..." required />
+              <input id="suppReasonInput" class="form-input" style="padding: 7px 10px; font-size: 12.5px; max-width: 140px;" value="manual_opt_out" placeholder="Reason" />
+              <button type="submit" class="btn-action-sm btn-violet-outline" style="flex: none;">🚫 Suppress</button>
+            </form>
+            <div id="suppressionsListContainer" style="max-height: 130px; overflow-y: auto; font-size: 12px; margin-bottom: 12px;"></div>
+
+            <details class="outreach-accordion">
+              <summary>
+                <span>📅 Follow-up Management (Review-Gated)</span>
+                <span style="font-size: 11px; color: var(--text-muted);">Expand ▾</span>
+              </summary>
+              <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+                <button id="btnScheduleFollowups" type="button" class="btn-action-sm btn-violet-outline" style="flex: none; padding: 4px 10px; font-size: 11.5px;">
+                  📅 Schedule Follow-ups (+3d)
+                </button>
+              </div>
+              <div id="emailFollowupsContainer" style="max-height: 140px; overflow-y: auto; font-size: 12px;"></div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Environment & API Keys Configuration Modal (.env Manager) -->
+  <div id="envSettingsModal" class="env-modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="envModalTitle">
+    <div class="env-modal-panel">
+      <div class="env-modal-header">
+        <div>
+          <h2 id="envModalTitle" style="font-size: 17px; font-weight: 800; color: var(--text-black);">
+            ⚙️ Environment &amp; API Keys Configuration (<code>.env</code>)
+          </h2>
+          <p style="font-size: 12px; color: var(--text-subtle); margin-top: 2px;">
+            Manage Gemini AI, CDE, Email SMTP, and webhook settings directly from the UI. Secrets save only to local <code>.env</code> and are never exposed in plaintext responses.
+          </p>
+        </div>
+        <button id="btnCloseEnvModal" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;" onclick="closeEnvSettingsModal()">✕ Close</button>
+      </div>
+
+      <div id="envModalAuthBar" style="display: none; margin-bottom: 12px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-sm);">
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          <span style="font-size: 12px; font-weight: 700; color: #92400e;">🔒 Admin API Key required:</span>
+          <input id="envModalAdminKeyInput" type="password" class="form-input" style="max-width: 260px; padding: 6px 10px; font-size: 12px;" placeholder="Enter EMAIL_OUTREACH_API_KEY" />
+          <button id="btnApplyEnvAdminKey" type="button" class="btn-action-sm btn-violet-solid" style="flex: none;">Unlock</button>
+        </div>
+      </div>
+
+      <div id="envSettingsBanner" class="status-banner" style="display: none; margin-bottom: 12px;"></div>
+
+      <div class="outreach-subnav" style="margin-bottom: 14px;">
+        <button id="envTabAi" type="button" class="outreach-subtab-btn active" onclick="switchEnvModalTab('ai')">✨ AI &amp; Gemini Keys</button>
+        <button id="envTabEmail" type="button" class="outreach-subtab-btn" onclick="switchEnvModalTab('email')">✉️ SMTP &amp; Email Outreach</button>
+        <button id="envTabScraper" type="button" class="outreach-subtab-btn" onclick="switchEnvModalTab('scraper')">🌐 Search, Webhooks &amp; DB</button>
+      </div>
+
+      <form id="envSettingsForm" autocomplete="off">
+        <!-- TAB 1: AI & Gemini -->
+        <div id="envPaneAi">
+          <div class="env-section-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+              <div>
+                <div style="font-size: 13.5px; font-weight: 800;">Google Gemini Configuration (Scraper + CDE + Email)</div>
+                <div id="envGeminiKeyStatusBadge" class="outreach-badge warn" style="margin-top: 4px;">Checking status...</div>
+              </div>
+              <button id="btnTestGeminiKey" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">🔍 Test Gemini Key</button>
+            </div>
+            <div id="envGeminiTestResult" style="font-size: 12px; margin-bottom: 10px;"></div>
+
+            <div class="outreach-form-grid">
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label class="form-label" for="env_GEMINI_API_KEY">GEMINI_API_KEY (supports <code>AQ.</code> Auth Keys &amp; <code>AIza</code> keys)</label>
+                <div class="env-secret-row">
+                  <input id="env_GEMINI_API_KEY" data-env-key="GEMINI_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Leave blank to keep existing key, or paste a new Gemini key" />
+                  <button type="button" class="btn-action-sm btn-violet-outline env-toggle-vis" data-target="env_GEMINI_API_KEY" style="flex: none;">👁</button>
+                  <label class="checkbox-wrap" style="font-size: 11.5px; white-space: nowrap;">
+                    <input type="checkbox" data-clear-key="GEMINI_API_KEY" /> Clear
+                  </label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_GEMINI_MODEL">GEMINI_MODEL</label>
+                <input id="env_GEMINI_MODEL" data-env-key="GEMINI_MODEL" class="form-input" list="geminiModelsDatalist" placeholder="gemini-3.8-flash" />
+                <datalist id="geminiModelsDatalist">
+                  <option value="gemini-3.8-flash"></option>
+                  <option value="gemini-3.5-flash-lite"></option>
+                  <option value="gemini-3.6-flash"></option>
+                  <option value="gemini-4-hydrogen"></option>
+                </datalist>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_CDE_LLM_PROVIDER">CDE_LLM_PROVIDER</label>
+                <select id="env_CDE_LLM_PROVIDER" data-env-key="CDE_LLM_PROVIDER" class="form-input">
+                  <option value="gemini">gemini (Recommended when key set)</option>
+                  <option value="none">none (Deterministic Only · $0)</option>
+                  <option value="anthropic">anthropic</option>
+                  <option value="openai">openai</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_LLM_PROVIDER">EMAIL_LLM_PROVIDER</label>
+                <select id="env_EMAIL_LLM_PROVIDER" data-env-key="EMAIL_LLM_PROVIDER" class="form-input">
+                  <option value="auto">auto (Gemini when key set)</option>
+                  <option value="gemini">gemini</option>
+                  <option value="none">none (Deterministic Templates)</option>
+                  <option value="anthropic">anthropic</option>
+                  <option value="openai">openai</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_LLM_MODEL">EMAIL_LLM_MODEL (Optional Override)</label>
+                <input id="env_EMAIL_LLM_MODEL" data-env-key="EMAIL_LLM_MODEL" class="form-input" placeholder="Blank = inherit GEMINI_MODEL" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_CDE_RESEARCH_PROVIDER">CDE_RESEARCH_PROVIDER</label>
+                <select id="env_CDE_RESEARCH_PROVIDER" data-env-key="CDE_RESEARCH_PROVIDER" class="form-input">
+                  <option value="auto">auto</option>
+                  <option value="dakini_crawler">dakini_crawler</option>
+                  <option value="tavily">tavily</option>
+                  <option value="local_corpus">local_corpus</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_AI_EXTRACTION_TIMEOUT_SECONDS">AI_EXTRACTION_TIMEOUT_SECONDS</label>
+                <input id="env_AI_EXTRACTION_TIMEOUT_SECONDS" data-env-key="AI_EXTRACTION_TIMEOUT_SECONDS" type="number" step="0.5" min="1" max="120" class="form-input" />
+              </div>
+            </div>
+          </div>
+
+          <div class="env-section-card" style="margin-top: 12px;">
+            <div style="font-size: 13px; font-weight: 800; margin-bottom: 8px;">Optional Secondary LLM Keys</div>
+            <div class="outreach-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="env_ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</label>
+                <div class="env-secret-row">
+                  <input id="env_ANTHROPIC_API_KEY" data-env-key="ANTHROPIC_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Optional Anthropic key" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="ANTHROPIC_API_KEY" /> Clear</label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_OPENAI_API_KEY">OPENAI_API_KEY</label>
+                <div class="env-secret-row">
+                  <input id="env_OPENAI_API_KEY" data-env-key="OPENAI_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Optional OpenAI key" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="OPENAI_API_KEY" /> Clear</label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: SMTP & Email Outreach -->
+        <div id="envPaneEmail" style="display: none;">
+          <div class="env-section-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+              <div style="font-size: 13.5px; font-weight: 800;">SMTP Email Provider &amp; Delivery Policy</div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" class="preset-pill" onclick="applySmtpPreset('gmail')">Gmail App Password Preset</button>
+                <button type="button" class="preset-pill" onclick="applySmtpPreset('outlook')">Outlook / O365 Preset</button>
+              </div>
+            </div>
+            <div class="outreach-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="env_SMTP_HOST">SMTP_HOST</label>
+                <input id="env_SMTP_HOST" data-env-key="SMTP_HOST" class="form-input" placeholder="e.g. smtp.gmail.com" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_SMTP_PORT">SMTP_PORT</label>
+                <input id="env_SMTP_PORT" data-env-key="SMTP_PORT" type="number" min="1" max="65535" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_SMTP_SECURITY">SMTP_SECURITY</label>
+                <select id="env_SMTP_SECURITY" data-env-key="SMTP_SECURITY" class="form-input">
+                  <option value="starttls">starttls (Port 587)</option>
+                  <option value="ssl">ssl (Port 465)</option>
+                  <option value="none">none (Local relay)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_SMTP_USERNAME">SMTP_USERNAME</label>
+                <input id="env_SMTP_USERNAME" data-env-key="SMTP_USERNAME" class="form-input" placeholder="yourname@gmail.com" />
+              </div>
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label class="form-label" for="env_SMTP_PASSWORD">SMTP_PASSWORD (16-char Gmail App Password)</label>
+                <div class="env-secret-row">
+                  <input id="env_SMTP_PASSWORD" data-env-key="SMTP_PASSWORD" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Leave blank to keep existing password" />
+                  <button type="button" class="btn-action-sm btn-violet-outline env-toggle-vis" data-target="env_SMTP_PASSWORD" style="flex: none;">👁</button>
+                  <label class="checkbox-wrap" style="font-size: 11.5px; white-space: nowrap;"><input type="checkbox" data-clear-key="SMTP_PASSWORD" /> Clear</label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_FROM_ADDRESS">EMAIL_FROM_ADDRESS</label>
+                <input id="env_EMAIL_FROM_ADDRESS" data-env-key="EMAIL_FROM_ADDRESS" class="form-input" placeholder="outreach@yourcompany.com" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_FROM_NAME">EMAIL_FROM_NAME</label>
+                <input id="env_EMAIL_FROM_NAME" data-env-key="EMAIL_FROM_NAME" class="form-input" placeholder="Dakini Growth Team" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_DAILY_LIMIT">EMAIL_DAILY_LIMIT</label>
+                <input id="env_EMAIL_DAILY_LIMIT" data-env-key="EMAIL_DAILY_LIMIT" type="number" min="1" max="10000" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_COOLDOWN_DAYS">EMAIL_COOLDOWN_DAYS</label>
+                <input id="env_EMAIL_COOLDOWN_DAYS" data-env-key="EMAIL_COOLDOWN_DAYS" type="number" min="0" max="3650" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_DEFAULT_APPROVAL_MODE">EMAIL_DEFAULT_APPROVAL_MODE</label>
+                <select id="env_EMAIL_DEFAULT_APPROVAL_MODE" data-env-key="EMAIL_DEFAULT_APPROVAL_MODE" class="form-input">
+                  <option value="manual">manual (Preview before send)</option>
+                  <option value="automatic">automatic</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_PUBLIC_BASE_URL">EMAIL_PUBLIC_BASE_URL</label>
+                <input id="env_EMAIL_PUBLIC_BASE_URL" data-env-key="EMAIL_PUBLIC_BASE_URL" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_OUTREACH_API_KEY">EMAIL_OUTREACH_API_KEY (Optional Lock)</label>
+                <div class="env-secret-row">
+                  <input id="env_EMAIL_OUTREACH_API_KEY" data-env-key="EMAIL_OUTREACH_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Set token to guard sends/settings" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="EMAIL_OUTREACH_API_KEY" /> Clear</label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_EMAIL_OUTREACH_ALLOW_LOCAL_UNAUTH">EMAIL_OUTREACH_ALLOW_LOCAL_UNAUTH</label>
+                <select id="env_EMAIL_OUTREACH_ALLOW_LOCAL_UNAUTH" data-env-key="EMAIL_OUTREACH_ALLOW_LOCAL_UNAUTH" class="form-input">
+                  <option value="false">false (Require API Key for sends)</option>
+                  <option value="true">true (Allow loopback sends without key)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Search, Webhooks & Storage -->
+        <div id="envPaneScraper" style="display: none;">
+          <div class="env-section-card">
+            <div style="font-size: 13.5px; font-weight: 800; margin-bottom: 10px;">Optional Search Keys, Webhooks &amp; Supabase</div>
+            <div class="outreach-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="env_TAVILY_API_KEY">TAVILY_API_KEY</label>
+                <div class="env-secret-row">
+                  <input id="env_TAVILY_API_KEY" data-env-key="TAVILY_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Optional Tavily search key" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="TAVILY_API_KEY" /> Clear</label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_SERPAPI_API_KEY">SERPAPI_API_KEY</label>
+                <div class="env-secret-row">
+                  <input id="env_SERPAPI_API_KEY" data-env-key="SERPAPI_API_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Optional SerpApi key" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="SERPAPI_API_KEY" /> Clear</label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_WEBHOOK_URL">WEBHOOK_URL</label>
+                <input id="env_WEBHOOK_URL" data-env-key="WEBHOOK_URL" class="form-input" placeholder="https://webhook.site/..." />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_WEBHOOK_BATCH_SIZE">WEBHOOK_BATCH_SIZE</label>
+                <input id="env_WEBHOOK_BATCH_SIZE" data-env-key="WEBHOOK_BATCH_SIZE" type="number" min="1" max="1000" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_USE_SUPABASE">USE_SUPABASE</label>
+                <select id="env_USE_SUPABASE" data-env-key="USE_SUPABASE" class="form-input">
+                  <option value="false">false (Local SQLite only)</option>
+                  <option value="true">true (Dual-sync to Supabase)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="env_SUPABASE_URL">SUPABASE_URL</label>
+                <input id="env_SUPABASE_URL" data-env-key="SUPABASE_URL" class="form-input" placeholder="https://your-project-id.supabase.co" />
+              </div>
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label class="form-label" for="env_SUPABASE_KEY">SUPABASE_KEY</label>
+                <div class="env-secret-row">
+                  <input id="env_SUPABASE_KEY" data-env-key="SUPABASE_KEY" data-secret="true" type="password" class="form-input" autocomplete="new-password" placeholder="Optional Supabase key" />
+                  <label class="checkbox-wrap" style="font-size: 11px;"><input type="checkbox" data-clear-key="SUPABASE_KEY" /> Clear</label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="env-modal-footer">
+          <button id="btnReloadEnvFromDisk" type="button" class="btn-action-sm btn-violet-outline" style="flex: none;">↻ Reload from .env</button>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn-action-sm btn-violet-outline" style="flex: none;" onclick="closeEnvSettingsModal()">Cancel</button>
+            <button id="btnSaveEnvSettings" type="submit" class="btn-action-sm btn-violet-solid" style="flex: none; padding: 9px 16px;">💾 Save to .env &amp; Apply Live</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Production Modular JavaScript Application -->
+  <script src="/static/app.js?v=3.2.4"></script>
+  <script src="/static/email_outreach.js?v=1.0.0"></script>
+  <script src="/static/env_settings.js?v=1.0.0"></script>
+</body>
+
+</html>
