@@ -1,256 +1,241 @@
-# Dakini AI: Autonomous Geographical Lead Scraping & Intelligence System
+# Dakini AI — Unified Geographical Lead Discovery, Deep Account Research & Personalized Email Outreach Platform
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688.svg)](https://fastapi.tiangolo.com)
-[![SQLite WAL](https://img.shields.io/badge/SQLite-WAL_Mode-003B57.svg)](https://sqlite.org/wal.html)
-[![Compliance](https://img.shields.io/badge/TRAI-DLT_140%2F160_Ready-green.svg)](https://trai.gov.in)
-[![License: Proprietary](https://img.shields.io/badge/license-Proprietary-red.svg)](#)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.119.0-009688.svg)](https://fastapi.tiangolo.com)
+[![React 19](https://img.shields.io/badge/React-19.1-61dafb.svg)](https://react.dev)
+[![SQLite WAL](https://img.shields.io/badge/SQLite-22_Tables_WAL-003B57.svg)](https://sqlite.org/wal.html)
+[![LangGraph](https://img.shields.io/badge/LangGraph-6_Stage_CDE-6366f1.svg)](https://langchain-ai.github.io/langgraph/)
 
-An enterprise-grade autonomous intelligence system engineered to discover, crawl, verify, qualify, and score B2B companies across India (starting with Digital Marketing Agencies). Powered by a deterministic multi-source public web gateway, asynchronous SSRF-safe crawling, contextual address grounding, 100-point ICP scoring, and an auto-initializing master persistence database.
+Dakini AI is an integrated B2B revenue intelligence platform built on a **single FastAPI backend**, a **canonical 22-table SQLite WAL database** (`data/dakini_discovery.db`, with optional Supabase dual-sync), and **live `.env` runtime configuration**. It connects three end-to-end systems without duplicating leads or requiring external SaaS subscriptions:
+
+1. **System 1 — Geographical Lead Scraper & 5-Layer Discovery (`/`):** Discovers local B2B companies across cities and commercial hubs, crawls websites safely, verifies physical presence, extracts verified contacts, and exports to CSV, 6-sheet Excel (`.xlsx`), and CRM webhooks.
+2. **System 2 — Customer Discovery Engine (`/cde`):** Runs a 6-stage LangGraph research pipeline on target accounts, cites claims, detects source conflicts, computes explainable ICP + Unified Priority scores, and discovers client portfolios via **Client Finder**.
+3. **System 3 — AI-Powered Personalized Email Outreach (`/?section=outreach`):** Filters eligible leads through 8 validation/suppression gates, drafts evidence-grounded personalized emails via Gemini (with deterministic template fallback), enforces human review/approval by default, and dispatches queued messages through a crash-safe persistent SMTP worker.
 
 ---
 
-
-
-## 1. System Architecture: The 5-Stage Core Pipeline
-
-The system strictly executes across a deterministic 5-stage sequential architecture:
+## 1. End-to-End Architecture
 
 ```mermaid
 flowchart LR
-    A["Stage 1: Discovery & Intelligence<br/>(OSM, SearXNG, Query Agent)"] --> B["Stage 2: Crawling & Dedupe<br/>(Parallel Engine & Hash Index)"]
-    B --> C["Stage 3: Master Database Ingestion<br/>(Raw Lead Staging & Proofs)"]
-    C --> D["Stage 4: Strict Verification & Scoring<br/>(Semantic B2B, PIN Grounding, Scorer)"]
-    D --> Gate{"State Gate:<br/>DISPATCH_READY?"}
-    Gate -- Locked & Qualified --> E["Stage 5: Autonomous Voice Outreach<br/>(TRAI 140/160 Telephony & CRM)"]
-    Gate -- Pending / Audit --> Hold["Hold in Staging"]
+    ENV[".env Config UI (/?section=env)<br/>Gemini (AQ./AIza) + SMTP + Hot Reload"] -.->|"Updates live"| S1
+    ENV -.->|"Updates live"| S2
+    ENV -.->|"Updates live"| S3
+
+    S1["1 · Scraper Dashboard (/)<br/>5-Layer Search -> Crawl -> PIN/STD & AI<br/>-> Score 0-100 & CRM Export"] -->|"Auto-CDE Top N (<=100)<br/>+ auto-redirect /cde"| S2["2 · CDE Workbench (/cde)<br/>6-Stage LangGraph Research + Conflict Cap<br/>+ Unified Priority + Client Finder"]
+    S1 -->|"Manual or Auto-Rule"| S3["3 · AI Email Outreach (/?section=outreach)<br/>8 Eligibility Gates -> Grounded Drafts<br/>-> Preview/Approve -> Durable SMTP Queue"]
+    S2 -.->|"Reads finished briefs"| S3
+
+    S1 <--> DB[("Shared SQLite DB<br/>22 Tables (WAL)")]
+    S2 <--> DB
+    S3 <--> DB
 ```
 
-### Simplified Data Flow
-```text
-┌─────────────────────────┐     ┌─────────────────────────┐     ┌─────────────────────────┐
-│  1. RAW PUBLIC WEB      │     │  2. AUTONOMOUS CRAWLER  │     │  3. MASTER DATABASE     │
-│  • OSM Overpass Gateway │ ──> │  • Async Concurrency    │ ──> │  • SQLite WAL / Postgres│
-│  • SearXNG Metasearch   │     │  • SSRF & robots.txt    │     │  • Discovered Frontier  │
-│  • Dynamic Query Agent  │     │  • Tri-Level CIN Dedupe │     │  • Raw Evidence Proofs  │
-└─────────────────────────┘     └─────────────────────────┘     └───────────┬─────────────┘
-                                                                            │
-┌─────────────────────────┐     ┌─────────────────────────┐                 │
-│  5. AUTONOMOUS OUTREACH │     │  4. STRICT VERIFICATION │                 │
-│  • TRAI DLT 140/160 CLI │ <── │  • Semantic B2B Filter  │ <───────────────┘
-│  • Silero AMD (<1.2s)   │     │  • Contextual PIN Check │
-│  • Full-Duplex Voice SDR│     │  • 100-Pt ICP Scorer    │
-└─────────────────────────┘     └─────────────────────────┘
-```
+### Dedicated Architecture & Workflow Docs
+- **Simplified Architecture Reference:** [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md)
+- **End-to-End Workflow Diagram:** [docs/END_TO_END_WORKFLOW_DIAGRAM.md](docs/END_TO_END_WORKFLOW_DIAGRAM.md) · [docs/workflow_diagram.svg](docs/workflow_diagram.svg)
+- **Complete Technical Documentation:** [docs/UPGRADED_COMPLETE_SYSTEM_DOCUMENTATION.md](docs/UPGRADED_COMPLETE_SYSTEM_DOCUMENTATION.md)
+- **Live Interactive Viewer (when server runs):** `GET /architecture` & `GET /architecture.svg`
 
 ---
 
-## 2. Core Capabilities
+## 2. Core Capabilities by System
 
-- **Zero Fake Data Guarantee**: Extracts exclusively factual public data verified directly from crawled web pages and corporate registries. Every extracted phone number and address is pinned to raw excerpt citations in `company_evidence`.
-- **Public-Web Discovery Gateway**: Queries OpenStreetMap (OSM) Overpass API, private SearXNG Docker metasearch, Overture Maps S3 GeoParquet, and MCA registries to discover target agencies without commercial API dependencies.
-- **Async Priority Crawling**: High-speed, politeness-governed crawler (`app/services/crawler.py`) that prioritizes homepage, `/contact`, and `/about` pages while enforcing strict private-network SSRF protection and robots.txt caching.
-- **Strict Indian Geographic Grounding**: Disambiguates corporate headquarters from client case studies (`location_verifier.py`). Validates Indian 6-digit Postal Index Numbers (PIN codes) and local phone numbers (`+91` landlines & mobiles).
-- **Semantic B2B Agency Verification**: Distinguishes genuine B2B service agencies from educational coaching institutes, colleges, job boards, and affiliate directories.
-- **Self-Initializing Master Database**: Zero manual setup required. `persistence.py` automatically initializes SQLite in Write-Ahead Logging (WAL) mode, creating all tables, indexes, and directory structures on first launch.
-- **Production Exporters**: One-click generation of beautifully formatted Excel (`.xlsx`) workbooks and UTF-8 CSV exports with full evidence audit logs.
+### System 1 · Geographical Scraper & Discovery (`/`)
+- **Zero-Fabrication Evidence Trail:** Every extracted company identity, phone number (`+91` mobile/landline/toll-free), email, and location verification is stored with exact source URLs and excerpts in `company_evidence`.
+- **5-Layer Public Web Discovery:** Combines regional seeds, Bing India, Yahoo India, DuckDuckGo, listicle harvesting, OpenStreetMap Overpass, Overture Maps (DuckDB), Wikidata, Wayback/Common Crawl, and MCA datasets while stripping 70+ social/directory/job domains.
+- **Parallel Safe Crawling:** Politeness-enforced crawling across homepage, `/contact`, and `/about` pages with `robots.txt` caching, private/loopback SSRF IP blocking, and CAPTCHA detection.
+- **AI + Deterministic Extraction:** Uses Gemini Flash (accepts both `AQ.` Authorization Keys and `AIza` keys via `x-goog-api-key` headers) with instant fallback to regex and Schema.org JSON-LD extraction.
+- **Auto-CDE Handoff & Redirect:** Configurable **Top-N selector (`3`, `5`, `10`, `20`, `50`; API cap `100`)** with live ticker updates and optional automatic redirect to `/cde?run_id=...` upon completion (`N > 3` executes asynchronously while `/cde` polls stages live).
+- **Exports & CRM Hub:** Instant CSV/6-sheet `.xlsx` exports plus HubSpot, Zoho CRM, Generic REST, and Universal Webhook sync with audit logs.
+
+### System 2 · 6-Stage LangGraph CDE & Client Finder (`/cde`)
+- **6-Stage Research Pipeline (`app/cde/`):** Sequential LangGraph execution covering `Discovery` → `Research` → `Decision Makers` → `Qualification (0–100)` → `Verification` → `Reporting`.
+- **Evidence Citations & Conflict Guardrails:** Every Executive Summary claim links directly to retrieved source snippets, and unresolved contradictions automatically cap **Unified Priority** (`0.35 × Scraper + 0.65 × CDE`) at `69.9 (CONFLICT_CHECK)`.
+- **Portfolio Client Finder:** Crawls `/clients`, `/case-studies`, and `/portfolio` pages (up to 15 pages), strips vendor/platform noise, enriches discovered clients, and chains new CDE runs.
+- **Strict Isolation:** `app/cde/` contains zero outbound communication or email-sending logic; React 19 UI provides one-click **Email Outreach** and **Sync to CRM** bridges.
+
+### System 3 · AI Personalized Email Outreach (`/?section=outreach`)
+- **4-Step Guided Workspace:**
+  1. **`1. Setup`:** Live SMTP status strip, one-click `.env` SMTP modal, Sender Business Profile form (with one-click **`✨ Fill Sample`** helper), and collapsible Post-Scrape Automation Rules.
+  2. **`2. Campaigns & Leads`:** Horizontal lead eligibility filter + expandable advanced gates (`CDE Tier`, `Priority Band`, `Email Evidence`, `Completed CDE`), campaign builder, and campaign history.
+  3. **`3. Preview & Approve`:** Side-by-side draft editor showing subject/body, decision-maker salutation guardrails, personalization explanation, and collapsible supporting source URLs.
+  4. **`4. Queue & Analytics`:** Live delivery funnel metrics (distinguishing SMTP relay `accepted_by_smtp` semantics from unverified inbox reads), CSV export, audit logs, permanent opt-outs, and review-gated follow-ups.
+- **8-Gate Eligibility & Suppression:** Blocks missing/malformed addresses, `noreply@` mailboxes, missing email provenance, failed qualification, duplicate outreach within `EMAIL_COOLDOWN_DAYS`, and permanently opted-out recipients.
+- **Crash-Safe Durable Delivery (`EmailOutreachWorker`):** Uses persistent SQLite queue locking (`dispatch_phase = 'transmitting_smtp'`) to recover cleanly on restart without double-sending after mid-`DATA` drops, alongside exponential backoff retries and daily rate limits.
+
+### Live `.env` Configuration Modal (`/?section=env`)
+- Edit **Gemini keys (`AQ.` / `AIza`)**, **default models (`gemini-3.8-flash`, `gemini-3.5-flash-lite`)**, **CDE/Email LLM providers**, **SMTP presets (Gmail App Password / Outlook)**, and **webhook/Supabase knobs** straight from the UI.
+- Secrets are saved atomically to `.env`, hot-reloaded in place across Scraper, CDE, and Email engines **without restarting the server**, and masked (`••••••••XXXX`) in all API responses.
 
 ---
 
 ## 3. Technology Stack
 
-- **Backend Framework**: Python 3.10+, FastAPI, Uvicorn (ASGI)
-- **Crawler & HTTP**: Async HTTPX, BeautifulSoup4, urllib3, robots.txt parser
-- **Database & Storage**: SQLite 3 (WAL Mode), DuckDB (Remote GeoParquet query engine), PostgreSQL / Supabase
-- **Frontend Dashboard**: Native HTML5, CSS3, ES6 JavaScript (Zero external node_modules build step)
-- **Discovery Gateway**: Docker-based SearXNG instance + OpenStreetMap Overpass
-- **Testing & Quality Assurance**: Python `unittest` suite (58 automated unit and integration tests)
+- **Backend & Orchestration:** Python 3.12+, FastAPI `0.119.0`, Uvicorn `0.38.0`, LangGraph `>=0.2.0`, Pydantic Settings
+- **AI & LLM Providers:** Google Gemini REST API (`x-goog-api-key` supporting `AQ.` & `AIza`), optional Anthropic / OpenAI adapters, deterministic offline fallbacks
+- **Crawling & Data:** `httpx`, `requests`, `beautifulsoup4`, `duckdb`, `pandas`
+- **Databases:** SQLite 3 (WAL mode + `threading.RLock()`, 22 tables) via `sqlite3` + SQLAlchemy `>=2.0`, optional Supabase PostgreSQL dual-sync
+- **Frontend UI:**
+  - Dashboard, Outreach & `.env` Modal (`/`): Vanilla HTML5, CSS3, ES6 JavaScript (`app/static/`, zero build step)
+  - CDE Workbench (`/cde`): React 19, TypeScript, Vite 6, Tailwind CSS v4, Lucide Icons (`frontend/src/` → `frontend/dist/`)
+- **Testing:** `pytest` & `unittest` + local loopback RFC 5321 SMTP test server & `httpx.MockTransport`
 
 ---
 
 ## 4. Quick Start Guide
 
-### Step 1: Clone the Repository
-```bash
-git clone https://github.com/swastik-mishra25/geographical_scraping_system.git
-cd geographical_scraping_system
-```
+### Prerequisites
+- Python **3.10+** (tested on **3.12.13** in `.venv`)
+- Node.js **18+** *(only needed if modifying `frontend/src/`; pre-built `frontend/dist/` is already included)*
 
-### Step 2: Create and Activate Virtual Environment
-
-**On Windows (PowerShell):**
+### Step 1: Create Virtual Environment & Install Dependencies
+**Windows (PowerShell):**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-**On Linux / macOS:**
+**Linux / macOS:**
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Step 3: Configure Environment Variables
-Create your local `.env` configuration from the provided template:
-
-**Windows:**
+### Step 2: Configure `.env` (Either via File or UI)
+Copy `.env.example` to `.env`:
 ```powershell
 Copy-Item .env.example .env
 ```
+Or simply launch the server and click **`⚙️ .env Config`** in the top header (or open `http://127.0.0.1:8000/?section=env`) to paste your `GEMINI_API_KEY`, select `CDE_LLM_PROVIDER=gemini`, test the key, and configure optional Gmail/SMTP credentials directly from the browser.
 
-**Linux / macOS:**
-```bash
-cp .env.example .env
-```
+*(Built-in React assets already live in `frontend/dist/`. If you edit `frontend/src/`, rebuild with `cd frontend; npm install; npm run build`.)*
 
-### Step 4: Run the Application Server
-Launch the application using the master runner:
-```bash
-python run.py
+### Step 3: Start the Application
+```powershell
+.\.venv\Scripts\python.exe run.py
 ```
-*Or directly via Uvicorn:*
-```bash
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+Optional flags:
+- `--port 8001` — run on a custom port
+- `--kill` — terminate any existing process listening on the target port before starting
+- `--no-reload` — disable Uvicorn file-watcher auto-reload
 
-Open your browser and navigate to:
-👉 **`http://127.0.0.1:8000`** to access the live web dashboard.
+Open your browser to:
+- **Scraper Dashboard:** `http://127.0.0.1:8000/`
+- **CDE Workbench:** `http://127.0.0.1:8000/cde`
+- **Email Outreach Workspace:** `http://127.0.0.1:8000/?section=outreach`
+- **Live `.env` Settings Modal:** `http://127.0.0.1:8000/?section=env`
+- **Interactive Architecture Viewer:** `http://127.0.0.1:8000/architecture`
+
+### Non-Destructive Clean Demo Mode
+To start with all dashboard counters at `0` without touching your existing `data/dakini_discovery.db`:
+```powershell
+$env:DATABASE_PATH = "data/demo_clean.db"
+.\.venv\Scripts\python.exe run.py
+```
 
 ---
 
-## 5. Autonomous Background Execution
+## 5. Key Environment Variables
 
-For autonomous, long-running research jobs without keeping the browser open:
+See [`.env.example`](.env.example) for the complete list across Sections 1–12:
+
+| Variable | Purpose | Default / Example |
+|---|---|---|
+| `GEMINI_API_KEY` | Google AI Studio key (`AQ.` Auth Key or `AIza` key) powering Scraper AI, CDE, & Email drafting | *(Optional — deterministic fallback when unset)* |
+| `GEMINI_MODEL` | Default Gemini model (`CDE_GEMINI_MODEL` mirrors if unset) | `gemini-3.8-flash` |
+| `CDE_LLM_PROVIDER` | LLM backend for CDE synthesis (`none \| gemini \| anthropic \| openai`) | `none` (`gemini` when key set) |
+| `CDE_RESEARCH_PROVIDER` | Evidence source (`auto \| dakini_crawler \| tavily \| local_corpus`) | `auto` |
+| `EMAIL_LLM_PROVIDER` | Outreach generation mode (`auto \| none \| gemini \| anthropic \| openai`) | `auto` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` | Outbound mail relay (`smtp.gmail.com`, `587`, `starttls`) | Draft/Preview mode if blank |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | Relay login (for Gmail, use a 16-char Google App Password) | Env-only secret |
+| `EMAIL_OUTREACH_API_KEY` | Protects send, campaign, and `.env` settings endpoints via `X-Outreach-API-Key` or Bearer header | Recommended for shared hosts |
+| `EMAIL_OUTREACH_ALLOW_LOCAL_UNAUTH` | Allows localhost loopback sends without `EMAIL_OUTREACH_API_KEY` | `false` |
+| `TAVILY_API_KEY` | Optional extra press search supplement for CDE | Optional |
+| `DATABASE_PATH` | SQLite database location | `data/dakini_discovery.db` |
+
+---
+
+## 6. Autonomous Background Worker (CLI)
+
+Process queued scraping runs or execute targeted city runs directly from CLI (`app/worker.py`):
 
 ```powershell
-# Run the autonomous worker across Indian target cities
-python -m app.worker --industry "Digital Marketing" --locations "Mumbai,Bengaluru,Pune,Delhi"
-```
+# Continuous polling daemon
+.\.venv\Scripts\python.exe -m app.worker
 
-The autonomous worker will:
-1. Dynamically synthesize search queries and query the public web gateway.
-2. Ingest and deduplicate candidate domains into the Master Database (Stage 3).
-3. Crawl, extract, and strictly score leads (Stage 4).
-4. Export high-scoring leads (`score >= 50`) into `data/exports/`.
+# Process queued runs once and exit
+.\.venv\Scripts\python.exe -m app.worker --once
+
+# Execute a direct single-city autonomous scrape from CLI
+.\.venv\Scripts\python.exe -m app.worker --run --city Mumbai --category "Digital Marketing" --limit 25
+```
 
 ---
 
-## 6. CRM & Customer Webhook Integration (REST API)
+## 7. API Surface Overview (`102` API Endpoints + `7` App Routes)
 
-The system includes an enterprise CRM synchronization and webhook export engine (`app/services/crm_service.py`), with pre-built adapters for **HubSpot**, **Zoho CRM**, **Generic REST**, and **Universal Webhooks**. Discovered leads can be synced on demand or automatically forwarded in real-time upon scrape completion based on city filter subscriptions.
+- **Core Scraper, Campaigns, Exports & CRM (`38` routes):**
+  - `/api/scrape`, `/api/runs/*`, `/api/campaign/start`, `/api/campaign/status`, `/api/campaign/stop`, `/api/worker/*`, `/api/data/{counts,phone-leads,qualified,discovery}`, `/api/export/{excel,companies,phone-leads,discovery}`, `/api/crm/*`, `/api/webhook/stream-batch`, `/api/database/status`
+- **Runtime Environment Settings (`4` routes):**
+  - `GET /api/settings/env`, `PUT /api/settings/env`, `POST /api/settings/reload`, `POST /api/settings/test-gemini`
+- **Customer Discovery Engine (`/api/cde/*`, `22` routes):**
+  - `/health`, `/icp`, `/icps`, `/companies`, `/runs`, `/runs/{id}/{detail,evidence,trace,report,metrics,sync-crm}`, `/batch`, `/clients/*`
+- **Email Outreach (`/api/email/*`, `38` routes):**
+  - `/config`, `/test-connection`, `/sender-profiles/*`, `/leads/eligible`, `/campaigns`, `/campaigns/{id}/{generate,messages,approve,send,pause,resume,cancel,analytics,export}`, `/messages/{id}/*`, `/worker/process`, `/suppressions/*`, `/followups/*`, `/automations/*`, `/logs`, `/unsubscribe/{token}`
 
-### Supported CRM Adapters & Schemas
-
-| Adapter | Payload Contract | Authentication Header |
-| :--- | :--- | :--- |
-| **Universal Webhook** | Structured JSON with event, city, and lead records | Bearer / Custom Header |
-| **HubSpot** | Batch Companies API (`inputs: [{ properties }]`) | `Authorization: Bearer <API_KEY>` |
-| **Zoho CRM** | Batch Leads API (`data: [{ Company, Phone, City, ... }]`) | `Authorization: Zoho-oauthtoken <TOKEN>` |
-| **Generic REST** | Direct JSON array / object with custom field mapping | Configurable Custom Headers |
-
-### REST API Endpoints
-
-```text
-POST   /api/crm/destinations       # Register a customer CRM endpoint
-GET    /api/crm/destinations       # List registered destinations (filter by ?city=)
-GET    /api/crm/destinations/{id}  # Get destination details
-PUT    /api/crm/destinations/{id}  # Update destination configuration / credentials
-DELETE /api/crm/destinations/{id}  # Delete destination
-POST   /api/crm/export             # Export leads to destination, dynamic URL, or broadcast
-POST   /api/crm/test               # Test connection / ping an endpoint
-GET    /api/crm/logs               # Retrieve audit trail of CRM dispatches
-```
-
-### Automated Scrape Sync (`auto_sync=True`)
-When registered destinations specify a city filter (e.g. `Delhi, Mumbai` or `*` for all metros) and have `auto_sync=True`, the autonomous pipeline immediately and asynchronously forwards all verified leads to their endpoints as soon as scraping completes.
+*(Interactive OpenAPI Swagger UI is available at `http://127.0.0.1:8000/docs`.)*
 
 ---
 
-## 7. Running Automated Tests
+## 8. Running Automated Tests
 
-Run the complete test suite verifying API contracts, autonomous pipeline logic, phone validation, and backend components:
+All AI/SMTP tests run safely offline using `httpx.MockTransport`, patched HTTP requests, and an in-process loopback SMTP test server (never sending real emails):
 
-**Windows (PowerShell):**
+**Run Core Outreach, `.env` Config, Post-Scrape CDE & Extraction Suites:**
 ```powershell
-$env:PYTHONPATH="."
-.\.venv\Scripts\python -m unittest discover -s tests -p "test_*.py" -v
+.\.venv\Scripts\python.exe -m pytest tests/test_env_config.py tests/test_post_scrape_cde_flow.py tests/test_email_outreach.py tests/test_ai_extraction.py tests/test_client_discovery.py tests/test_cde_integration.py tests/test_api.py tests/cde/ -v
 ```
 
-**Linux / macOS:**
-```bash
-PYTHONPATH="." python -m unittest discover -s tests -p "test_*.py" -v
-```
+*(Note: Full unmocked scraper tests inside `tests/test_autonomous_worker.py` / `tests/test_backend.py` require internet/DNS access for live domain resolution.)*
 
 ---
 
-## 8. Historical Development Archives
+## 9. Compliance, Security & Safeguards
 
-This repository maintains legacy codebase milestones in dedicated, non-intrusive archive folders (ignored by Git to keep production clones lightweight):
-
-| Archive Folder | Milestone Description |
-| :--- | :--- |
-| 📁 `archive_initial_cli_poc/` | Original baseline Command-Line Interface (CLI) proof-of-concept scraper. |
-| 📁 `archive_web_ui_dashboard/` | Milestone introducing FastAPI REST endpoints and the browser Web UI. |
-| 📁 `archive_speed_optimized/` | Crawler performance milestone introducing async concurrency and in-memory robots caching. |
-| 📁 `archive_autonomous_pipeline/` | Autonomous pipeline milestone introducing background worker execution and persistent frontiers. |
-
----
-
-## 9. Compliance and Legal Safeguards
-
-- **Polite Public Crawling**: Identifies transparently via customized `USER_AGENT`, respects `robots.txt` disallow rules, and enforces polite per-domain request throttles (`REQUEST_DELAY_SECONDS=1.0`).
-- **SSRF Hardening**: Protects against Server-Side Request Forgery by actively blocking DNS resolution to loopback (`127.0.0.1`), private RFC 1918 subnets (`10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`), link-local IPs, and cloud metadata endpoints (`169.254.169.254`).
-- **TRAI & Telecom Compliance**: Built for integration with TRAI TCCCPR 2018 regulations, requiring outbound commercial calling to operate strictly over enterprise DLT-registered 140/160 series numbers during legal business hours (10:00 AM – 6:00 PM IST).
-- **DPDP Act 2023 Readiness**: Restricts data collection strictly to publicly published corporate B2B coordinates and supports automated suppression list management.
+- **Credential Protection:** Secrets live solely in `.env` / environment variables; API responses mask keys (`••••••••XXXX`), Gemini keys are passed via `x-goog-api-key` headers rather than URL query strings, and `.env` updates reject unallowlisted keys and control characters.
+- **Endpoint Authorization:** Protected `/api/email/*` and `/api/settings/*` endpoints enforce `X-Outreach-API-Key` / Bearer checks (`hmac.compare_digest`) or restrict to loopback hosts (`127.0.0.1` / `localhost`). `tenant_id` partitions tenant records and is never treated as authentication.
+- **SSRF & Polite Crawling:** Blocks DNS resolution to loopback, RFC 1918 private subnets, and cloud metadata IPs (`crawl_policy.py`), respects `robots.txt`, and halts cleanly on CAPTCHA challenges.
+- **Responsible Outreach:** Enforces business email provenance, refuses to guess personal email addresses, defaults to preview/manual approval, processes permanent opt-outs via unguessable `/api/email/unsubscribe/{token}` links, and reports honest SMTP relay acceptance (`accepted_by_smtp`) without deceptive tracking pixels.
 
 ---
 
 ## 10. Project Directory Structure
 
 ```text
-geographical_scraping_system/
+geographical_scraping_system-UI-DB-updates/
 ├── app/
-│   ├── main.py                   # FastAPI REST API application & static file mount
-│   ├── config.py                 # Central configuration, timeouts, weights & paths
-│   ├── models.py                 # Pydantic data schemas & contracts (including CRM schemas)
-│   ├── worker.py                 # Autonomous CLI background worker
-│   ├── services/
-│   │   ├── crawler.py            # Async HTTP priority web crawler (SSRF safe)
-│   │   ├── crawl_policy.py       # robots.txt caching & polite delays
-│   │   ├── crm_service.py        # HubSpot, Zoho, Webhook & REST CRM export engine
-│   │   ├── dedupe.py             # Tri-level entity deduplicator (CIN, Domain, Hash)
-│   │   ├── discovery.py          # Multi-source discovery orchestrator
-│   │   ├── discovery_catalog.py  # Search query catalogs & industry configurations
-│   │   ├── enrichment.py         # Metadata & social channel enrichment
-│   │   ├── exporter.py           # Excel (.xlsx) & CSV export generator
-│   │   ├── extraction.py         # +91 phone, email, and address parser
-│   │   ├── industry_classifier.py# Digital Marketing & B2B agency verifier
-│   │   ├── location_verifier.py  # Contextual Indian PIN code & city grounding
-│   │   ├── orchestrator.py       # Pipeline execution coordinator with CRM auto-sync
-│   │   ├── persistence.py        # Self-initializing SQLite master database layer & CRM storage
-│   │   ├── pipeline.py           # Core discovery-to-qualification pipeline
-│   │   ├── public_web_discovery.py# Public gateway (OSM, SearXNG, MCA, Overture)
-│   │   ├── query_generator.py    # Active learning search query synthesizer
-│   │   ├── robots.py             # robots.txt fetcher & compliance validator
-│   │   ├── scoring.py            # Dakini 100-Point ICP qualification scorer
-│   │   ├── supabase_client.py    # PostgreSQL / Supabase cloud synchronizer
-│   │   ├── url_frontier.py       # Persistent BFS URL queue manager
-│   │   └── validation.py         # Phone (+91), email, and domain validation
-│   └── static/                   # Production Web UI dashboard (HTML, CSS, JS with CRM hub)
-├── searxng/                      # Docker Compose & config for private search gateway
-├── scripts/                      # Utility scripts (Supabase migration, diagram generators)
-├── tests/                        # Automated unit and integration test suite (73 tests)
-│   ├── test_api.py               # REST API endpoint tests
-│   ├── test_autonomous_system.py # End-to-end autonomous discovery tests
-│   ├── test_autonomous_worker.py # Background worker tests
-│   ├── test_backend.py           # Services, scoring, and persistence tests
-│   ├── test_crm_service.py       # CRM adapters, CRUD, dynamic export & audit tests
-│   └── test_phone_extraction.py  # Indian phone regex & normalization tests
-├── .env.example                  # Environment configuration template
-├── .gitignore                    # Clean Git ignore rules (data, docs, archives)
-├── requirements.txt              # Production Python package dependencies
-├── run.py                        # Master system launcher script
-└── README.md                     # System documentation
+│   ├── main.py                      # FastAPI entrypoint, lifespan SMTP worker, /api/settings/* & routers
+│   ├── config.py                    # Central defaults, SQLite/Supabase settings & industry matrix
+│   ├── models.py                    # Pydantic request/response schemas (Scrape, Campaign, CRM)
+│   ├── worker.py                    # CLI autonomous background worker (--once, --run)
+│   ├── services/                    # System 1: Discovery, Crawling, Extraction, Validation, Scoring,
+│   │                                # Persistence (SQLite WAL), CRM Hub & Live .env Config (env_config.py)
+│   ├── cde/                         # System 2: 6-stage LangGraph CDE, LLM providers, Client Finder, ICPs
+│   ├── email_outreach/              # System 3: 19-file AI Email Outreach package, queue & SMTP worker
+│   └── static/                      # Vanilla JS UI (Dashboard, Simplified Outreach Workspace, .env Modal)
+├── frontend/                        # React 19 + TypeScript + Tailwind v4 SPA for /cde (dist/ prebuilt)
+├── data/                            # Runtime SQLite DB (dakini_discovery.db), exports, CDE runs & evidence/
+├── docs/                            # SYSTEM_ARCHITECTURE.md, END_TO_END_WORKFLOW_DIAGRAM.md, SVG & docs
+├── scripts/                         # Utility maintenance, Supabase migration & diagram scripts
+├── searxng/                         # Docker Compose & config for optional local SearXNG gateway
+├── tests/                           # pytest/unittest suites (API, Extraction, CDE, Env Config, Email Outreach)
+├── .env.example                     # Environment configuration template
+├── architecture_diagram.svg         # Root SVG architecture diagram served at /architecture.svg
+├── export_db_to_excel.py            # 6-sheet Excel workbook exporter
+├── requirements.txt                 # Python dependencies
+├── run.py                           # Master Uvicorn application launcher
+└── supabase_schema.sql              # PostgreSQL / Supabase DDL schema
 ```
