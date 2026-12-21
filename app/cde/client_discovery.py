@@ -23,6 +23,10 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Tag
 from pydantic import BaseModel, Field
 
+from app.logging_config import log_execution
+
+cd_logger = logging.getLogger("dakini.cde.client_discovery")
+
 from app.config import DATABASE_PATH
 from app.services.crawler import crawl_website
 from app.services.extraction import extract_business_data
@@ -587,6 +591,16 @@ def discover_company_clients(
     if not clean_company or not clean_website:
         raise ValueError("Both 'company' and 'website' are required for client discovery.")
 
+    log_execution(
+        cd_logger,
+        "CLIENT_DISCOVERY_STARTED",
+        f"Starting client discovery for {clean_company}",
+        company=clean_company,
+        website=clean_website,
+        max_pages=max_pages,
+        llm_provider=getattr(llm, "name", "none") if use_llm else "disabled",
+    )
+
     crawler = crawl_fn or crawl_website
     try:
         crawl_res = crawler(
@@ -660,6 +674,20 @@ def discover_company_clients(
         parent_cde_run_id=parent_cde_run_id,
         tenant_id=tenant_id,
         db_path=db_path,
+    )
+
+    log_execution(
+        cd_logger,
+        "CLIENT_DISCOVERY_COMPLETE",
+        f"Client discovery finished for {clean_company} ({len(saved_clients)} clients)",
+        company=clean_company,
+        pages_crawled=len(crawled_pages),
+        extraction_method=extraction_method,
+        llm_calls=llm_calls,
+        tokens_in=llm_in,
+        tokens_out=llm_out,
+        clients_discovered=len(saved_clients),
+        warnings=warnings[:3],
     )
 
     return {

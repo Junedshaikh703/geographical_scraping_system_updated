@@ -9,6 +9,7 @@ Supported providers:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -16,6 +17,40 @@ from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
+
+from app.logging_config import log_execution
+
+logger = logging.getLogger("dakini.cde.llm")
+
+_TOKEN_LIMIT_HINTS = (
+    "token",
+    "context length",
+    "context window",
+    "too large",
+    "exceeds the maximum",
+    "max_tokens",
+    "payload size",
+    "content length",
+)
+
+
+def _is_token_limit_error(status_code: int, body_text: str) -> bool:
+    if status_code == 413:
+        return True
+    if status_code == 400:
+        low = (body_text or "").lower()
+        return any(h in low for h in _TOKEN_LIMIT_HINTS)
+    return False
+
+
+def _reduce_prompt_text(user: str, target_ratio: float = 0.45) -> str:
+    """Trim the middle of an oversized prompt while preserving opening context and closing instructions."""
+    target_len = max(800, int(len(user) * target_ratio))
+    if len(user) <= target_len:
+        return user
+    head = int(target_len * 0.65)
+    tail = target_len - head
+    return user[:head] + "\n...[truncated due to token limit]...\n" + user[-tail:]
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -88,18 +123,35 @@ class GeminiProvider(LLMProvider):
                 if alt not in models_to_try:
                     models_to_try.append(alt)
 
-        payload = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-        }
+        current_user = user
+        reduced_once = False
         last_err = ""
         resp = None
+        used_model = self.model
+        latency_ms = 0.0
+
+        log_execution(
+            logger,
+            "GEMINI_LLM_START",
+            f"Calling Gemini structured completion ({self.model})",
+            model=self.model,
+            prompt_chars=len(current_user),
+        )
+
         for idx, model_name in enumerate(models_to_try):
             endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
             req_timeout = 20.0 if (idx == 0 and len(models_to_try) > 1) else 30.0
-            attempts = 2 if (self.transport is None and idx == 0) else 1
-            for att in range(attempts):
+            max_attempts = 2 if (self.transport is None and idx == 0) else 1
+            att = 0
+            while att < max_attempts:
+                att += 1
+                used_model = model_name
+                payload = {
+                    "systemInstruction": {"parts": [{"text": system}]},
+                    "contents": [{"role": "user", "parts": [{"text": current_user}]}],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                }
+                t0 = time.perf_counter()
                 try:
                     with httpx.Client(transport=self.transport, timeout=req_timeout) as client:
                         resp = client.post(
@@ -107,23 +159,76 @@ class GeminiProvider(LLMProvider):
                             headers={"x-goog-api-key": self.api_key},
                             json=payload,
                         )
+                    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 except Exception as exc:
+                    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                     last_err = f"Gemini request error ({model_name}): {exc}"
+                    log_execution(
+                        logger,
+                        "GEMINI_LLM_ERROR",
+                        last_err,
+                        level=logging.WARNING,
+                        model=model_name,
+                        latency_ms=latency_ms,
+                    )
                     resp = None
                     break
 
                 if resp.status_code == 200:
                     break
-                last_err = f"Gemini ({model_name}) returned HTTP {resp.status_code}: {resp.text[:200]}"
+
+                body_preview = resp.text[:200]
+                last_err = f"Gemini ({model_name}) returned HTTP {resp.status_code}: {body_preview}"
+                if _is_token_limit_error(resp.status_code, body_preview) and not reduced_once and len(current_user) > 1200:
+                    reduced_once = True
+                    current_user = _reduce_prompt_text(current_user)
+                    log_execution(
+                        logger,
+                        "GEMINI_LLM_TOKEN_TRIM",
+                        f"Token limit hit on {model_name}; retrying with trimmed prompt",
+                        level=logging.WARNING,
+                        model=model_name,
+                        status_code=resp.status_code,
+                        reduced_chars=len(current_user),
+                    )
+                    max_attempts = max(max_attempts, att + 1)
+                    resp = None
+                    continue
+
                 if resp.status_code not in (429, 500, 502, 503, 504):
+                    log_execution(
+                        logger,
+                        "GEMINI_LLM_FAILED",
+                        last_err,
+                        level=logging.WARNING,
+                        model=model_name,
+                        status_code=resp.status_code,
+                    )
                     raise LLMUnavailable(last_err)
+
+                log_execution(
+                    logger,
+                    "GEMINI_LLM_RETRY",
+                    f"Transient Gemini HTTP {resp.status_code} on {model_name}",
+                    level=logging.WARNING,
+                    model=model_name,
+                    status_code=resp.status_code,
+                    attempt=att,
+                )
                 resp = None
-                if att + 1 < attempts:
+                if att < max_attempts:
                     time.sleep(1.5)
             if resp is not None:
                 break
 
         if resp is None:
+            log_execution(
+                logger,
+                "GEMINI_LLM_FAILED",
+                last_err or "Gemini request failed; switching to deterministic fallback",
+                level=logging.WARNING,
+                model=used_model,
+            )
             raise LLMUnavailable(last_err or "Gemini request failed.")
 
         data = resp.json()
@@ -136,6 +241,15 @@ class GeminiProvider(LLMProvider):
         usage = data.get("usageMetadata") or {}
         tin = int(usage.get("promptTokenCount") or 0)
         tout = int(usage.get("candidatesTokenCount") or 0)
+        log_execution(
+            logger,
+            "GEMINI_LLM_SUCCESS",
+            f"Gemini structured call succeeded ({used_model})",
+            model=used_model,
+            latency_ms=latency_ms,
+            tokens_in=tin,
+            tokens_out=tout,
+        )
         return text, tin, tout
 
 

@@ -1,6 +1,7 @@
 """Autonomous Public-Web Discovery Orchestrator executing Stages 1 to 10."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -15,6 +16,9 @@ from app.config import (
     DISCOVERY_MAX_URLS,
     get_industry_config,
 )
+from app.logging_config import log_execution
+
+orch_logger = logging.getLogger("dakini.orchestrator")
 from app.services.crawler import crawl_website
 from app.services.dedupe import IndexedDeduplicator
 from app.services.exporter import export_csv, export_discovery_csv
@@ -100,7 +104,17 @@ def execute_autonomous_run(
         trigger_type=trigger_type,
     )
 
-    print(f"\n[orchestrator] Starting autonomous research run {run_id} for {clean_category} in {clean_city}, {clean_state}...")
+    log_execution(
+        orch_logger,
+        "SCRAPE_RUN_STARTED",
+        f"Starting autonomous research run {run_id} for {clean_category} in {clean_city}, {clean_state}",
+        run_id=run_id,
+        city=clean_city,
+        state=clean_state,
+        category=clean_category,
+        limit=limit,
+        phone_required=phone_required,
+    )
     update_research_run(run_id=run_id, execution_status="running")
 
     # Check for resume checkpoint
@@ -388,7 +402,14 @@ def execute_autonomous_run(
         return crawl_website(url)
 
     concurrency = min(32, max(8, len(urls_to_crawl) // 2)) if urls_to_crawl else 1
-    print(f"[orchestrator] Crawling & extracting {len(urls_to_crawl)} websites in parallel (concurrency={concurrency})...", flush=True)
+    log_execution(
+        orch_logger,
+        "SCRAPE_CRAWL_BATCH_START",
+        f"Crawling & extracting {len(urls_to_crawl)} websites in parallel",
+        run_id=run_id,
+        urls_count=len(urls_to_crawl),
+        concurrency=concurrency,
+    )
     if concurrency > 1:
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             futures = {executor.submit(_crawl_worker, u): idx for idx, u in enumerate(urls_to_crawl)}
@@ -649,6 +670,19 @@ def execute_autonomous_run(
             )
         except Exception as exc:
             print(f"[orchestrator] Email outreach completion hook notice: {exc}", flush=True)
+
+    log_execution(
+        orch_logger,
+        "SCRAPE_RUN_COMPLETED",
+        f"Completed autonomous run {run_id} for {clean_city} ({len(public_leads)} qualified leads)",
+        run_id=run_id,
+        city=clean_city,
+        category=clean_category,
+        discovered=max(urls_discovered_count, len(evaluated_discovery), len(public_leads)),
+        qualified=len(public_leads),
+        leads_with_phone=len(phone_leads),
+        duration_seconds=round(duration, 2),
+    )
 
     return {
         "run_id": run_id,

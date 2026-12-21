@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from typing import Any, Optional
 
 from app.cde.config import Settings as CDESettings
 from app.cde.llm import LLMProvider, LLMUnavailable, NullProvider, get_llm
+from app.logging_config import log_execution
+
+email_gen_logger = logging.getLogger("dakini.email.generator")
 
 from .config import EmailOutreachSettings, get_email_settings
 from .email_templates import compose_email_bodies, generate_deterministic_email
@@ -185,6 +189,17 @@ def generate_personalized_email(
         sections = generate_deterministic_email(context)
         if fallback_reason and fallback_reason not in sections.personalization_explanation:
             sections.personalization_explanation += f" (Fallback reason: {fallback_reason})"
+
+    log_execution(
+        email_gen_logger,
+        "EMAIL_GENERATION_COMPLETE",
+        f"Email draft generated for {context['company'].get('company_name', '')} via {generation_mode}",
+        level=logging.WARNING if generation_mode != "llm" and should_use_llm else logging.INFO,
+        company=context["company"].get("company_name", ""),
+        generation_mode=generation_mode,
+        model_used=model_used,
+        fallback_reason=fallback_reason,
+    )
 
     body_text, body_html = compose_email_bodies(
         sections=sections,

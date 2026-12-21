@@ -1,8 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
 import hmac
+import logging
 import os
 from pathlib import Path
+import time
 from typing import Any, Optional
 import uuid
 import warnings
@@ -25,6 +27,13 @@ from pydantic import BaseModel, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import DATA_DIR, INDUSTRY_CONFIG
+from app.logging_config import (
+    EXECUTION_LOG_FILE,
+    configure_execution_logging,
+    get_recent_execution_logs,
+    log_execution,
+    request_id_var,
+)
 from app.models import (
     CRMDestinationCreate,
     CRMDestinationUpdate,
@@ -75,6 +84,73 @@ from app.email_outreach.email_queue import recover_stale_in_flight_messages
 from app.email_outreach.email_service import get_email_service
 
 
+configure_execution_logging()
+api_logger = logging.getLogger("dakini.api")
+
+
+class ExecutionLoggingMiddleware:
+    """Attach X-Request-ID and record structured HTTP execution traces."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers_in = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+        req_id = (headers_in.get("x-request-id") or "").strip()[:36] or uuid.uuid4().hex[:12]
+        token = request_id_var.set(req_id)
+
+        method = scope.get("method", "GET")
+        path = scope.get("path", "")
+        is_noisy_static = path.startswith("/static/") or path.startswith("/cde/assets/")
+        t0 = time.perf_counter()
+        status_holder = {"code": 500}
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                status_holder["code"] = int(message.get("status", 200))
+                resp_headers = list(message.get("headers", []))
+                resp_headers.append((b"x-request-id", req_id.encode("latin1")))
+                message["headers"] = resp_headers
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            log_execution(
+                api_logger,
+                "HTTP_REQUEST_ERROR",
+                f"{method} {path} raised {type(exc).__name__}",
+                level=logging.ERROR,
+                method=method,
+                path=path,
+                duration_ms=duration_ms,
+                error=str(exc)[:200],
+            )
+            raise
+        else:
+            if not is_noisy_static and path != "/api/logs/recent":
+                duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                code = status_holder["code"]
+                lvl = logging.ERROR if code >= 500 else (logging.WARNING if code >= 400 else logging.INFO)
+                log_execution(
+                    api_logger,
+                    "HTTP_REQUEST",
+                    f"{method} {path} -> HTTP {code}",
+                    level=lvl,
+                    method=method,
+                    path=path,
+                    status_code=code,
+                    duration_ms=duration_ms,
+                )
+        finally:
+            request_id_var.reset(token)
+
+
 class GracefulCancellationMiddleware:
     """Intercept cancellations and keyboard interrupts so server shutdown/reload is clean."""
 
@@ -119,6 +195,7 @@ app = FastAPI(
     lifespan=_app_lifespan,
 )
 
+app.add_middleware(ExecutionLoggingMiddleware)
 app.add_middleware(GracefulCancellationMiddleware)
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -247,6 +324,22 @@ def home():
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/logs/recent")
+def get_recent_logs(
+    limit: int = Query(default=100, ge=1, le=500),
+    logger_prefix: str = Query(default="", description="Optional logger prefix filter, e.g. dakini.extraction or dakini.cde"),
+    level: str = Query(default="", description="Optional level filter: INFO, WARNING, ERROR"),
+    event: str = Query(default="", description="Optional event name substring filter, e.g. GEMINI or CDE_STAGE"),
+):
+    """Return recent structured execution logs (secrets automatically redacted)."""
+    items = get_recent_execution_logs(limit=limit, logger_prefix=logger_prefix, level=level, event=event)
+    return {
+        "count": len(items),
+        "log_file": str(EXECUTION_LOG_FILE),
+        "logs": items,
+    }
 
 
 @app.get("/api/industries")

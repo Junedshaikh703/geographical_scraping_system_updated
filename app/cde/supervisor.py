@@ -7,6 +7,7 @@ Retries transient stage errors up to max_retries per stage; completes directly o
 from __future__ import annotations
 
 import inspect
+import logging
 import threading
 import time
 import uuid
@@ -16,6 +17,10 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
+
+from app.logging_config import log_execution
+
+logger = logging.getLogger("dakini.cde.supervisor")
 
 from .agents.base import AgentContext, WorkingAgent
 from .agents.decision_makers import DecisionMakerAgent
@@ -170,6 +175,15 @@ class Engine:
         if wf.status != "RUNNING":
             wf.route = "end"
         elif wf.route == "start":
+            log_execution(
+                logger,
+                "CDE_RUN_STARTED",
+                f"Starting 6-stage CDE run for {wf.company}",
+                run_id=wf.run_id,
+                company=wf.company,
+                website=wf.website,
+                llm_provider=self.llm.name,
+            )
             self._ev(wf, "RUN_STARTED", company=wf.company, website=wf.website, instruction=wf.instruction, company_id=wf.company_id)
             try:
                 self._store_for(wf)
@@ -212,6 +226,15 @@ class Engine:
         st = wf.stages[wf.current_stage]  # type: ignore[index]
         agent = self.working[st.name]
         att = Attempt(n=len(st.attempts) + 1, started_at=_utcnow())
+        log_execution(
+            logger,
+            "CDE_STAGE_STARTED",
+            f"CDE stage '{st.name}' started for {wf.company}",
+            run_id=wf.run_id,
+            stage=st.name,
+            agent=agent.name,
+            attempt=att.n,
+        )
         self._ev(wf, "WORK_STARTED", st.name, agent.name, attempt=att.n)
         t0 = time.perf_counter()
         try:
@@ -223,6 +246,18 @@ class Engine:
             att.error = f"{type(e).__name__}: {e}"
         att.work_seconds = round(time.perf_counter() - t0, 4)
         st.attempts.append(att)
+        log_execution(
+            logger,
+            "CDE_STAGE_FINISHED",
+            f"CDE stage '{st.name}' {'failed' if att.error else 'completed'} for {wf.company}",
+            level=logging.WARNING if att.error else logging.INFO,
+            run_id=wf.run_id,
+            stage=st.name,
+            agent=agent.name,
+            attempt=att.n,
+            duration_ms=round(att.work_seconds * 1000.0, 1),
+            error=att.error,
+        )
         self._ev(wf, "WORK_FINISHED", st.name, agent.name, attempt=att.n, error=att.error, seconds=att.work_seconds)
         wf.route = "work_done"
         self.db.save(wf)
@@ -266,6 +301,18 @@ class Engine:
             )
         self._sync_company_link(final_wf)
         self.db.save(final_wf)
+        log_execution(
+            logger,
+            "CDE_RUN_FINISHED",
+            f"CDE run {final_wf.run_id} finished with status={final_wf.status} for {final_wf.company}",
+            level=logging.WARNING if final_wf.status != "COMPLETED" else logging.INFO,
+            run_id=final_wf.run_id,
+            company=final_wf.company,
+            status=final_wf.status,
+            llm_calls=dc,
+            tokens_in=din,
+            tokens_out=dout,
+        )
         return final_wf
 
     def _run_background(self, run_id: str) -> None:

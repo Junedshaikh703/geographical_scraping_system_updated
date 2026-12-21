@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -15,7 +17,10 @@ from app.config import (
     GEMINI_API_KEY,
     GEMINI_MODEL,
 )
+from app.logging_config import log_execution
 from app.services.dedupe import normalize_name
+
+logger = logging.getLogger("dakini.extraction")
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 OBFUSCATED_EMAIL_RE = re.compile(
@@ -314,34 +319,63 @@ def _is_copyright_only_year(year: int, text: str) -> bool:
 
 _FAILED_GEMINI_KEYS: set[str] = set()
 
+_TOKEN_LIMIT_HINTS = (
+    "token",
+    "context length",
+    "context window",
+    "too large",
+    "exceeds the maximum",
+    "max_tokens",
+    "payload size",
+    "request payload",
+    "content length",
+)
+
+_INVALID_KEY_HINTS = (
+    "api_key_invalid",
+    "api key not valid",
+    "invalid api key",
+    "permission_denied",
+    "unauthenticated",
+)
+
 
 def clear_failed_gemini_keys_cache() -> None:
     """Clear cached rejected Gemini keys after runtime configuration updates."""
     _FAILED_GEMINI_KEYS.clear()
 
 
-def _extract_with_ai(
+def _is_token_limit_error(status_code: int, body_text: str) -> bool:
+    if status_code == 413:
+        return True
+    if status_code == 400:
+        low = (body_text or "").lower()
+        return any(h in low for h in _TOKEN_LIMIT_HINTS)
+    return False
+
+
+def _is_invalid_key_error(status_code: int, body_text: str) -> bool:
+    if status_code in (401, 403):
+        return True
+    if status_code == 400:
+        low = (body_text or "").lower()
+        return any(h in low for h in _INVALID_KEY_HINTS)
+    return False
+
+
+def _build_ai_digest(
     root_url: str,
     crawled_pages: list[dict[str, Any]],
-) -> Optional[ExtractedBusinessProfile]:
-    """Extract structured business profile from crawled pages using Gemini Flash."""
-    api_key = (os.getenv("GEMINI_API_KEY") if os.getenv("GEMINI_API_KEY") is not None else GEMINI_API_KEY).strip()
-    if not api_key or api_key in _FAILED_GEMINI_KEYS or not crawled_pages:
-        return None
-    if api_key == "your-gemini-api-key-here" or (not api_key.startswith(("AIza", "AQ.")) and api_key != "test-api-key"):
-        _FAILED_GEMINI_KEYS.add(api_key)
-        return None
-
-    # Skip external AI call for synthetic regional catalog profiles
-    from app.services.discovery_catalog import get_candidate_profile
-    if get_candidate_profile(root_url):
-        return None
-
-    # Build a compact multi-page digest including HTML contact links
+    *,
+    max_pages: int = 5,
+    max_chars_per_page: int = 3000,
+    max_total_chars: int = 12000,
+) -> tuple[str, str]:
+    """Build a compact multi-page digest including HTML contact links."""
     digest_parts: list[str] = [f"ROOT_URL: {root_url}"]
     all_raw_text = ""
 
-    for page in crawled_pages[:5]:
+    for page in crawled_pages[:max_pages]:
         p_url = page.get("url", root_url)
         p_type = page.get("page_type", "page")
         p_title = page.get("title", "")
@@ -359,14 +393,15 @@ def _extract_with_ai(
         section = f"\n--- PAGE ({p_type}): {p_url} | TITLE: {p_title} ---\n"
         if links_found:
             section += "LINKS: " + ", ".join(links_found[:15]) + "\n"
-        section += p_text[:3000]
+        section += p_text[:max_chars_per_page]
         digest_parts.append(section)
 
-    website_content = "\n".join(digest_parts)[:12000]
-    if len(all_raw_text.strip()) < 10 and "LINKS:" not in website_content:
-        return None
+    website_content = "\n".join(digest_parts)[:max_total_chars]
+    return website_content, all_raw_text
 
-    prompt = (
+
+def _build_ai_prompt(website_content: str) -> str:
+    return (
         "You are an expert B2B business data extractor. Extract factual business information "
         "strictly from the provided website content into the requested JSON structure.\n"
         "CRITICAL RULES:\n"
@@ -392,36 +427,203 @@ def _extract_with_ai(
         f"WEBSITE CONTENT:\n{website_content}"
     )
 
-    model_name = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL or "gemini-3.8-flash").strip()
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+
+def _extract_with_ai(
+    root_url: str,
+    crawled_pages: list[dict[str, Any]],
+) -> Optional[ExtractedBusinessProfile]:
+    """Extract structured business profile from crawled pages using Gemini with smart retries and Regex fallback."""
+    api_key = (os.getenv("GEMINI_API_KEY") if os.getenv("GEMINI_API_KEY") is not None else GEMINI_API_KEY).strip()
+    if not api_key or api_key in _FAILED_GEMINI_KEYS or not crawled_pages:
+        return None
+    if api_key == "your-gemini-api-key-here" or (not api_key.startswith(("AIza", "AQ.")) and api_key != "test-api-key"):
+        _FAILED_GEMINI_KEYS.add(api_key)
+        return None
+
+    # Skip external AI call for synthetic regional catalog profiles
+    from app.services.discovery_catalog import get_candidate_profile
+    if get_candidate_profile(root_url):
+        return None
+
+    website_content, all_raw_text = _build_ai_digest(
+        root_url,
+        crawled_pages,
+        max_pages=5,
+        max_chars_per_page=3000,
+        max_total_chars=12000,
+    )
+    if len(all_raw_text.strip()) < 10 and "LINKS:" not in website_content:
+        return None
+
+    primary_model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL or "gemini-3.8-flash").strip()
+    is_live_key = api_key != "test-api-key"
+    models_to_try = [primary_model]
+    if is_live_key:
+        for alt in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+            if alt not in models_to_try:
+                models_to_try.append(alt)
+
     try:
         req_timeout = max(1.0, float(os.getenv("AI_EXTRACTION_TIMEOUT_SECONDS", str(AI_EXTRACTION_TIMEOUT_SECONDS))))
     except ValueError:
         req_timeout = AI_EXTRACTION_TIMEOUT_SECONDS
 
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
-    }
+    current_content = website_content
+    reduced_for_tokens = False
+    resp = None
+    used_model = primary_model
+    ai_latency_ms = 0.0
+
+    log_execution(
+        logger,
+        "GEMINI_EXTRACTION_START",
+        f"Calling Gemini extraction for {root_url}",
+        url=root_url,
+        model=primary_model,
+        pages=len(crawled_pages),
+        digest_chars=len(current_content),
+    )
+
+    for idx, model_name in enumerate(models_to_try):
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        max_attempts = 2 if (is_live_key and idx == 0) else 1
+        attempt = 0
+        while attempt < max_attempts:
+            attempt += 1
+            used_model = model_name
+            payload = {
+                "contents": [{"parts": [{"text": _build_ai_prompt(current_content)}]}],
+                "generationConfig": {
+                    "temperature": 0.0,
+                    "responseMimeType": "application/json",
+                },
+            }
+            t_req = time.perf_counter()
+            try:
+                resp = requests.post(
+                    endpoint,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": api_key,
+                    },
+                    json=payload,
+                    timeout=req_timeout,
+                )
+                ai_latency_ms = round((time.perf_counter() - t_req) * 1000.0, 1)
+            except requests.exceptions.Timeout:
+                ai_latency_ms = round((time.perf_counter() - t_req) * 1000.0, 1)
+                log_execution(
+                    logger,
+                    "GEMINI_EXTRACTION_TIMEOUT",
+                    f"Gemini timed out for {root_url}; switching to fallback",
+                    level=logging.WARNING,
+                    url=root_url,
+                    model=model_name,
+                    latency_ms=ai_latency_ms,
+                )
+                resp = None
+                break
+            except Exception as exc:
+                log_execution(
+                    logger,
+                    "GEMINI_FALLBACK_TO_REGEX",
+                    f"Gemini request error for {root_url}; falling back to Regex",
+                    level=logging.WARNING,
+                    url=root_url,
+                    model=model_name,
+                    reason=type(exc).__name__,
+                )
+                resp = None
+                break
+
+            if resp.ok:
+                break
+
+            raw_status = getattr(resp, "status_code", 0)
+            status_code = raw_status if isinstance(raw_status, int) else 0
+            raw_body = getattr(resp, "text", "")
+            body_text = raw_body[:300] if isinstance(raw_body, str) else ""
+
+            if _is_invalid_key_error(status_code, body_text):
+                log_execution(
+                    logger,
+                    "GEMINI_AUTH_REJECTED",
+                    f"Gemini auth rejected (HTTP {status_code}); caching key failure and falling back to Regex",
+                    level=logging.WARNING,
+                    url=root_url,
+                    status_code=status_code,
+                )
+                _FAILED_GEMINI_KEYS.add(api_key)
+                return None
+
+            if _is_token_limit_error(status_code, body_text) and not reduced_for_tokens:
+                reduced_for_tokens = True
+                current_content, _ = _build_ai_digest(
+                    root_url,
+                    crawled_pages,
+                    max_pages=2,
+                    max_chars_per_page=1500,
+                    max_total_chars=4000,
+                )
+                log_execution(
+                    logger,
+                    "GEMINI_TOKEN_LIMIT_RETRY",
+                    f"Gemini token limit hit (HTTP {status_code}) for {root_url}; retrying with reduced digest",
+                    level=logging.WARNING,
+                    url=root_url,
+                    model=model_name,
+                    status_code=status_code,
+                    reduced_chars=len(current_content),
+                )
+                # Allow one immediate retry with the reduced digest
+                max_attempts = max(max_attempts, attempt + 1)
+                resp = None
+                continue
+
+            if status_code in (429, 500, 502, 503, 504):
+                log_execution(
+                    logger,
+                    "GEMINI_RATE_OR_SERVER_LIMIT",
+                    f"Gemini returned HTTP {status_code} for {root_url}",
+                    level=logging.WARNING,
+                    url=root_url,
+                    model=model_name,
+                    status_code=status_code,
+                    attempt=attempt,
+                )
+                resp = None
+                if attempt < max_attempts:
+                    time.sleep(0.5)
+                    continue
+                break
+
+            log_execution(
+                logger,
+                "GEMINI_FALLBACK_TO_REGEX",
+                f"Gemini returned HTTP {status_code} for {root_url}; falling back to Regex",
+                level=logging.WARNING,
+                url=root_url,
+                model=model_name,
+                status_code=status_code,
+            )
+            resp = None
+            break
+
+        if resp is not None and resp.ok:
+            break
+
+    if resp is None or not resp.ok:
+        log_execution(
+            logger,
+            "GEMINI_FALLBACK_TO_REGEX",
+            f"Gemini unavailable for {root_url}; switching to Regex extraction",
+            level=logging.WARNING,
+            url=root_url,
+            model=used_model,
+        )
+        return None
 
     try:
-        resp = requests.post(
-            endpoint,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-            json=payload,
-            timeout=req_timeout,
-        )
-        if not resp.ok:
-            if resp.status_code in (400, 401, 403, 404):
-                _FAILED_GEMINI_KEYS.add(api_key)
-            return None
-
         resp_json = resp.json()
         raw_text = (
             resp_json.get("candidates", [{}])[0]
@@ -457,8 +659,31 @@ def _extract_with_ai(
         if profile.year_founded and _is_copyright_only_year(profile.year_founded, all_raw_text):
             profile.year_founded = None
 
+        usage = resp_json.get("usageMetadata") or {}
+        log_execution(
+            logger,
+            "GEMINI_EXTRACTION_SUCCESS",
+            f"Gemini extracted profile for {root_url}",
+            url=root_url,
+            model=used_model,
+            latency_ms=ai_latency_ms,
+            tokens_in=usage.get("promptTokenCount"),
+            tokens_out=usage.get("candidatesTokenCount"),
+            phones_found=len(profile.direct_phones),
+            emails_found=len(profile.verified_emails),
+            services_found=len(profile.primary_services),
+        )
         return profile
-    except Exception:
+    except Exception as exc:
+        log_execution(
+            logger,
+            "GEMINI_FALLBACK_TO_REGEX",
+            f"Failed parsing Gemini JSON for {root_url}; falling back to Regex",
+            level=logging.WARNING,
+            url=root_url,
+            model=used_model,
+            reason=type(exc).__name__,
+        )
         return None
 
 
@@ -869,4 +1094,15 @@ def extract_business_data(
     }
     if services:
         result["services"] = services
+    log_execution(
+        logger,
+        "EXTRACTION_COMPLETE",
+        f"Extraction finished for {company_name} ({root_url})",
+        url=root_url,
+        mode="gemini+regex" if ai_profile is not None else "regex_fallback",
+        company_name=company_name,
+        has_phone=bool(phone),
+        has_email=bool(email),
+        services_count=len(services),
+    )
     return result
